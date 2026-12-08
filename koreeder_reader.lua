@@ -48,11 +48,12 @@ local function formatDate(iso)
 end
 
 local function escapeHtml(s)
-    return (s or "")
+    local out = (s or "")
         :gsub("&", "&amp;")
         :gsub("<", "&lt;")
         :gsub(">", "&gt;")
         :gsub('"', "&quot;")
+    return out
 end
 
 local function buildHtml(entry, cfg)

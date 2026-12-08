@@ -1,0 +1,523 @@
+-- KO Reeder Automated Test Suite (runs under LuaJIT, zero external dependencies)
+-- Usage: luajit tests/run_tests.lua
+
+package.path = "./?.lua;" .. package.path
+
+local passed = 0
+local failed = 0
+
+local function assertEq(actual, expected, msg)
+    if actual ~= expected then
+        error(string.format("%s: expected %s, got %s", msg or "assertEq", tostring(expected), tostring(actual)), 2)
+    end
+end
+
+local function assertTrue(val, msg)
+    if not val then
+        error(msg or "expected truthy value", 2)
+    end
+end
+
+local function test(name, fn)
+    local ok, err = pcall(fn)
+    if ok then
+        passed = passed + 1
+        print("[PASS] " .. name)
+    else
+        failed = failed + 1
+        print("[FAIL] " .. name .. " -> " .. tostring(err))
+    end
+end
+
+-- ============================================================================
+-- 1. Syntax check every plugin Lua file
+-- ============================================================================
+local PLUGIN_FILES = {
+    "_meta.lua",
+    "main.lua",
+    "koreeder_config.lua",
+    "koreeder_api.lua",
+    "koreeder_store.lua",
+    "koreeder_imgcache.lua",
+    "koreeder_home.lua",
+    "koreeder_list.lua",
+    "koreeder_reader.lua",
+    "koreeder_settings_ui.lua",
+}
+
+for _, file in ipairs(PLUGIN_FILES) do
+    test("syntax: " .. file, function()
+        local chunk, err = loadfile(file)
+        assertTrue(chunk ~= nil, "loadfile failed: " .. tostring(err))
+    end)
+end
+
+-- ============================================================================
+-- 2. Lightweight KOReader Runtime Mock
+-- ============================================================================
+local TMP_DIR = "/tmp/koreeder_test_" .. tostring(os.time())
+os.execute("rm -rf " .. TMP_DIR .. " && mkdir -p " .. TMP_DIR)
+
+local mock_files = {} -- in-memory LuaSettings backing store
+local mock_scroll_calls = {}
+local mock_reader_opened = nil
+local mock_shown_widgets = {}
+local mock_http_handler = nil
+
+local function makeWidgetClass(name)
+    local cls = { _name = name }
+    cls.__index = cls
+    function cls:extend(sub)
+        sub = sub or {}
+        sub.__index = sub
+        setmetatable(sub, { __index = self })
+        return sub
+    end
+    function cls:new(o)
+        o = o or {}
+        setmetatable(o, { __index = self })
+        if o.init then o:init() end
+        return o
+    end
+    function cls:getSize()
+        return { w = self.width or 100, h = self.height or 40 }
+    end
+    function cls:getHeight()
+        return self.height or 50
+    end
+    function cls:paintTo(bb, x, y)
+        if self[1] and self[1].paintTo then
+            self[1]:paintTo(bb, x, y)
+        end
+    end
+    function cls:onShowKeyboard() end
+    return cls
+end
+
+package.preload["datastorage"] = function()
+    return { getDataDir = function() return TMP_DIR end }
+end
+
+package.preload["luasettings"] = function()
+    return {
+        open = function(_, path)
+            mock_files[path] = mock_files[path] or {}
+            local store = mock_files[path]
+            return {
+                readSetting = function(_, k) return store[k] end,
+                saveSetting = function(_, k, v) store[k] = v end,
+                flush = function() end,
+            }
+        end,
+    }
+end
+
+package.preload["libs/libkoreader-lfs"] = function()
+    return {
+        mkdir = function(path)
+            os.execute(string.format("mkdir -p %q", path))
+            return true
+        end,
+        attributes = function(path, field)
+            local f = io.open(path, "rb")
+            if not f then return nil end
+            local size = f:seek("end")
+            f:close()
+            local attr = { mode = "file", size = size, modification = os.time() }
+            if field then return attr[field] end
+            return attr
+        end,
+        dir = function(path)
+            local p = io.popen(string.format("ls -a %q 2>/dev/null", path))
+            local list = {}
+            if p then
+                for line in p:lines() do table.insert(list, line) end
+                p:close()
+            end
+            local i = 0
+            return function()
+                i = i + 1
+                return list[i]
+            end
+        end,
+    }
+end
+
+package.preload["socket.http"] = function()
+    return {
+        TIMEOUT = 5,
+        request = function(opts)
+            if mock_http_handler then
+                return mock_http_handler(opts)
+            end
+            return nil, "no mock handler"
+        end,
+    }
+end
+
+package.preload["ssl.https"] = function()
+    return package.preload["socket.http"]()
+end
+
+package.preload["ltn12"] = function()
+    return {
+        sink = {
+            table = function(t)
+                return function(chunk)
+                    if chunk then table.insert(t, chunk) end
+                    return 1
+                end
+            end,
+        },
+        source = {
+            string = function(s) return function() return s end end,
+        },
+    }
+end
+
+package.preload["json"] = function()
+    return {
+        encode = function() return "{}" end,
+        decode = function() return {} end,
+    }
+end
+
+package.preload["mime"] = function()
+    return { b64 = function(s) return "b64(" .. s .. ")" end }
+end
+
+package.preload["logger"] = function()
+    return { dbg = function() end, info = function() end, warn = function() end }
+end
+
+package.preload["gettext"] = function()
+    return function(s) return s end
+end
+
+package.preload["dispatcher"] = function()
+    return { registerAction = function() end }
+end
+
+package.preload["device"] = function()
+    return {
+        hasKeys = function() return true end,
+        screen = {
+            getWidth = function() return 1072 end,
+            getHeight = function() return 1448 end,
+            scaleBySize = function(_, n) return n end,
+        },
+    }
+end
+
+package.preload["ffi/blitbuffer"] = function()
+    return {
+        COLOR_WHITE = 0,
+        COLOR_BLACK = 15,
+        COLOR_GRAY = 8,
+        COLOR_GRAY_3 = 3,
+        COLOR_GRAY_4 = 4,
+        COLOR_GRAY_5 = 5,
+        COLOR_GRAY_6 = 6,
+        COLOR_GRAY_E = 14,
+    }
+end
+
+package.preload["ui/font"] = function()
+    return { getFace = function(_, name, size) return { name = name, size = size } end }
+end
+
+package.preload["ui/geometry"] = function()
+    local Geom = {}
+    Geom.__index = Geom
+    function Geom:new(o)
+        o = o or {}
+        o.x = o.x or 0
+        o.y = o.y or 0
+        o.w = o.w or 0
+        o.h = o.h or 0
+        return setmetatable(o, self)
+    end
+    return Geom
+end
+
+package.preload["ui/gesturerange"] = function()
+    local GR = {}
+    GR.__index = GR
+    function GR:new(o) return setmetatable(o or {}, self) end
+    return GR
+end
+
+package.preload["ui/network/manager"] = function()
+    return {
+        isOnline = function() return false end,
+        runWhenOnline = function(_, cb) cb() end,
+    }
+end
+
+package.preload["ui/uimanager"] = function()
+    return {
+        show = function(_, w) table.insert(mock_shown_widgets, w) end,
+        close = function() end,
+        setDirty = function() end,
+        forceRePaint = function() end,
+        nextTick = function(_, fn) fn() end,
+        scheduleIn = function(_, _, fn) fn() end,
+    }
+end
+
+package.preload["apps/reader/readerui"] = function()
+    return {
+        showReader = function(_, path)
+            mock_reader_opened = path
+        end,
+    }
+end
+
+local ScrollHtmlWidget = makeWidgetClass("ScrollHtmlWidget")
+function ScrollHtmlWidget:scrollText(dir)
+    table.insert(mock_scroll_calls, dir)
+end
+package.preload["ui/widget/scrollhtmlwidget"] = function() return ScrollHtmlWidget end
+
+local WIDGET_MODS = {
+    "ui/widget/button",
+    "ui/widget/buttondialog",
+    "ui/widget/container/framecontainer",
+    "ui/widget/container/inputcontainer",
+    "ui/widget/container/widgetcontainer",
+    "ui/widget/horizontalgroup",
+    "ui/widget/horizontalspan",
+    "ui/widget/infomessage",
+    "ui/widget/linewidget",
+    "ui/widget/menu",
+    "ui/widget/multiinputdialog",
+    "ui/widget/notification",
+    "ui/widget/qrmessage",
+    "ui/widget/spinwidget",
+    "ui/widget/textboxwidget",
+    "ui/widget/textwidget",
+    "ui/widget/titlebar",
+    "ui/widget/verticalgroup",
+    "ui/widget/verticalspan",
+}
+for _, mod in ipairs(WIDGET_MODS) do
+    package.preload[mod] = function() return makeWidgetClass(mod) end
+end
+
+-- ============================================================================
+-- 3. Unit Tests
+-- ============================================================================
+local Config   = require("koreeder_config")
+local Store    = require("koreeder_store")
+local ImgCache = require("koreeder_imgcache")
+
+test("config: no hardcoded personal server or credentials", function()
+    local cfg = Config.load()
+    assertEq(cfg.server_url, "", "server_url default")
+    assertEq(cfg.fallback_url, "", "fallback_url default")
+    assertEq(cfg.username, "", "username default")
+    assertEq(cfg.password, "", "password default")
+    assertEq(cfg.api_token, "", "api_token default")
+    assertEq(Config.isConfigured(cfg), false, "isConfigured default")
+
+    Config.set("server_url", "http://example.local:8080")
+    Config.set("api_token", "tok123")
+    local cfg2 = Config.load()
+    assertEq(Config.isConfigured(cfg2), true, "isConfigured with token")
+end)
+
+test("store: makeExcerpt strips HTML, entities, and preserves UTF-8", function()
+    local html = "<script>alert(1)</script><p>Hello &amp; <b>你好世界</b> — &quot;test&quot;</p>"
+    local ex = Store.makeExcerpt(html, 180)
+    assertEq(ex, 'Hello & 你好世界 — "test"', "excerpt text")
+
+    -- Long UTF-8 string truncation must not break multibyte char
+    local cn = string.rep("中文测试", 30) -- 360 bytes
+    local cut = Store.makeExcerpt(cn, 25)
+    assertTrue(#cut <= 25 and #cut >= 21, "utf8 cut length: " .. #cut)
+    assertEq(#cut % 3, 0, "utf8 char boundary alignment")
+end)
+
+test("store: split cache_entries vs cache_state preserves read/star overrides", function()
+    local state = Store.load()
+    state.entries = {
+        Store.normalizeEntry({
+            id = 101,
+            feed_id = 1,
+            feed = { title = "TechFeed", category = { id = 10, title = "Tech" } },
+            title = "Article 1",
+            status = "unread",
+            starred = false,
+            content = "<p>Body 1</p>",
+        }),
+    }
+    Store.saveEntries(state)
+
+    -- Toggle read & star (only touches cache_state.lua)
+    Store.setEntryStatus(state, 101, "read")
+    Store.toggleEntryStar(state, 101)
+    assertEq(Store.countPending(state), 2, "pending count")
+
+    -- Reload from disk and verify overrides applied on top of entries
+    local reloaded = Store.load()
+    assertEq(reloaded.entries[1].status, "read", "reloaded read override")
+    assertEq(reloaded.entries[1].starred, true, "reloaded star override")
+
+    -- Double-toggle star cancels out pending star
+    Store.toggleEntryStar(reloaded, 101)
+    assertEq(Store.countPending(reloaded), 1, "pending count after star cancel")
+end)
+
+test("store: sync flushes pending mutations and merges unread + starred", function()
+    local flushed_read = nil
+    local progress_stages = {}
+    local mock_api = {
+        last_active_url = "http://example.local:8080",
+        updateEntriesStatus = function(_, ids, status)
+            if status == "read" then flushed_read = ids end
+            return {}, nil
+        end,
+        toggleBookmark = function() return {}, nil end,
+        fetchUnreadEntries = function()
+            return {
+                entries = {
+                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = false, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi</p>" },
+                },
+            }, nil
+        end,
+        fetchStarredEntries = function()
+            return {
+                entries = {
+                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = true, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi</p>" },
+                    { id = 202, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "S2", status = "read", starred = true, published_at = "2026-12-07T10:00:00Z", content = "<p>Starred</p>" },
+                },
+            }, nil
+        end,
+        fetchFeeds = function()
+            return {
+                { id = 2, title = "F2", category = { id = 20, title = "News" } },
+                { id = 3, title = "EmptyFeed", category = { id = 30, title = "EmptyCat" } },
+            }, nil
+        end,
+    }
+
+    local state = Store.load()
+    local cfg = Config.load()
+    local ok, err = Store.sync(state, mock_api, cfg, function(stage)
+        table.insert(progress_stages, stage)
+    end)
+    assertTrue(ok, "sync ok: " .. tostring(err))
+    assertTrue(flushed_read ~= nil and flushed_read[1] == 101, "flushed pending read 101")
+    assertEq(#state.entries, 2, "merged entries deduped")
+    assertEq(state.entries[1].starred, true, "entry 201 merged starred=true")
+    assertEq(Store.countPending(state), 0, "pending cleared after sync")
+    assertEq(progress_stages[1], "Caching images…", "on_progress invoked")
+end)
+
+test("imgcache: downloads valid PNG, rejects HTML 403, rewrites HTML offline", function()
+    local fake_png = "\137PNG\13\10\26\10" .. string.rep("A", 300)
+    mock_http_handler = function(opts)
+        if opts.url:find("good.png", 1, true) then
+            opts.sink(fake_png)
+            return 1, 200, {}
+        elseif opts.url:find("bad403.png", 1, true) then
+            opts.sink("<html><body>403 Forbidden</body></html>" .. string.rep(" ", 300))
+            return 1, 200, {}
+        end
+        return nil, "timeout"
+    end
+
+    local cfg = Config.load()
+    local html = '<p><img data-src="https://img.example.com/good.png"/><img src="https://img.example.com/bad403.png"/><img src="data:image/png;base64,abc"/></p>'
+    local out_online = ImgCache.prepareHtml(html, cfg, { allow_network = true })
+    assertTrue(out_online:find('<img src="[0-9a-f]+%.png"/>') ~= nil, "cached good.png rewritten")
+    assertTrue(out_online:find("bad403", 1, true) == nil, "invalid HTML image stripped")
+    assertTrue(out_online:find("data:image/png;base64,abc", 1, true) ~= nil, "data URI preserved")
+
+    -- Offline mode must still render the cached good.png with zero network
+    mock_http_handler = function() error("network should not be called offline") end
+    local out_offline = ImgCache.prepareHtml(html, cfg, { allow_network = false })
+    assertTrue(out_offline:find('<img src="[0-9a-f]+%.png"/>') ~= nil, "offline cache hit")
+
+    local cnt, bytes = ImgCache.getStats()
+    assertEq(cnt, 1, "1 cached image")
+    assertTrue(bytes >= 300, "cached bytes > 300")
+end)
+
+test("ui: ReederHome hide_empty_folders and NavRow paintTo updates dimen", function()
+    local ReederHome = require("koreeder_home")
+    local home = ReederHome:new{}
+    local unread, starred, all_cnt, folders = home:_computeStats()
+    assertEq(unread, 1, "unread total")
+    assertEq(starred, 2, "starred total")
+    assertEq(all_cnt, 2, "all total")
+    -- EmptyCat has 0 unread and hide_empty_folders=true -> only News shown
+    assertEq(#folders, 1, "only non-empty folder shown")
+    assertEq(folders[1].title, "News", "visible folder is News")
+
+    -- Verify NavRow paintTo updates screen-absolute coordinates
+    local list_group = home[1][1][2]
+    local first_row = list_group[1]
+    first_row:paintTo(nil, 0, 140)
+    assertEq(first_row.dimen.y, 140, "NavRow dimen.y updated in paintTo")
+    assertEq(first_row.ges_events.Tap[1].range().y, 140, "NavRow Tap GestureRange dynamic y")
+end)
+
+test("ui: ArticleReader scrollText and openInNativeReader HTML export", function()
+    local ArticleReader = require("koreeder_reader")
+    local state = Store.load()
+    mock_scroll_calls = {}
+    mock_reader_opened = nil
+
+    local reader = ArticleReader:new{
+        entries = state.entries,
+        index = 1,
+        state = state,
+    }
+    reader:onNextPage()
+    reader:onPrevPage()
+    assertEq(mock_scroll_calls[1], 1, "onNextPage -> scrollText(1)")
+    assertEq(mock_scroll_calls[2], -1, "onPrevPage -> scrollText(-1)")
+
+    reader:openInNativeReader()
+    assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "ReaderUI:showReader path")
+    local f = io.open(mock_reader_opened, "rb")
+    assertTrue(f ~= nil, "exported html file exists")
+    local html_content = f:read("*a")
+    f:close()
+    assertTrue(html_content:find('<meta charset="utf-8"/>', 1, true) ~= nil, "UTF-8 meta tag present")
+    assertTrue(html_content:find("<h1>U1</h1>", 1, true) ~= nil, "article title present")
+end)
+
+test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", function()
+    local FeedList = require("koreeder_list")
+    local SettingsUI = require("koreeder_settings_ui")
+    local state = Store.load()
+    Store.setEntryStatus(state, 201, "unread")
+    local list = FeedList:new{
+        filter_mode = "category",
+        filter_category_title = "News",
+        state = state,
+    }
+    local filtered = list:_getFilteredEntries()
+    assertEq(#filtered, 1, "News unread filtered count")
+    assertEq(filtered[1].id, 201, "filtered entry id")
+
+    local rows_group = list[1][1][2]
+    local first_row = rows_group[1]
+    first_row:paintTo(nil, 0, 220)
+    assertEq(first_row.dimen.y, 220, "ArticleRow dimen.y updated in paintTo")
+    assertEq(first_row.ges_events.Tap[1].range().y, 220, "ArticleRow Tap GestureRange dynamic y")
+
+    -- SettingsUI smoke test (must not crash on build)
+    SettingsUI.showMenu(function() end)
+    SettingsUI.showServerDialog(function() end)
+end)
+
+-- Cleanup temp dir
+os.execute("rm -rf " .. TMP_DIR)
+
+print(string.format("\nSummary: %d passed, %d failed", passed, failed))
+if failed > 0 then
+    os.exit(1)
+end
