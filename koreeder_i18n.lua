@@ -118,7 +118,12 @@ function I18n.getLang()
     if pref == "zh" or pref == "en" then
         return pref
     end
-    -- Auto-detect from KOReader's global language setting
+    -- Auto-detect from KOReader's active gettext language or global setting
+    local ok_g, gettext = pcall(require, "gettext")
+    if ok_g and type(gettext) == "table" and type(gettext.current_lang) == "string"
+        and gettext.current_lang:match("^zh") then
+        return "zh"
+    end
     if G_reader_settings and G_reader_settings.readSetting then
         local ok, sys_lang = pcall(G_reader_settings.readSetting, G_reader_settings, "language")
         if ok and type(sys_lang) == "string" and sys_lang:match("^zh") then
