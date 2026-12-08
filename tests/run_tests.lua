@@ -587,6 +587,25 @@ test("i18n: switches cleanly between zh, en, and auto", function()
     G_reader_settings = { readSetting = function(_, k) return k == "language" and "zh_CN" or nil end }
     assertEq(I18n.getLang(), "zh", "auto detects zh_CN from KOReader")
     G_reader_settings = nil
+
+    -- Completeness check: every T("...") call in plugin Lua files must have a ZH translation
+    local i18n_f = assert(io.open("koreeder_i18n.lua", "rb"))
+    local i18n_src = i18n_f:read("*a")
+    i18n_f:close()
+    local zh_keys = {}
+    for k in i18n_src:gmatch('%["([^"]+)"%]%s*=') do
+        zh_keys[k] = true
+    end
+    for _, file in ipairs(PLUGIN_FILES) do
+        if file ~= "koreeder_i18n.lua" and file ~= "_meta.lua" then
+            local f = assert(io.open(file, "rb"))
+            local src = f:read("*a")
+            f:close()
+            for key in src:gmatch('%f[%w_]T%("([^"]+)"%)') do
+                assertTrue(zh_keys[key], string.format("missing ZH translation for %q in %s", key, file))
+            end
+        end
+    end
 end)
 
 test("reader: custom .ttf font staged to _active_font.ttf and preserved by ImgCache.clearAll", function()
