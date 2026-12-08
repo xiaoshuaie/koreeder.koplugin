@@ -25,13 +25,13 @@ local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
-local _               = require("gettext")
 
 local Config        = require("koreeder_config")
 local API           = require("koreeder_api")
 local Store         = require("koreeder_store")
 local ArticleReader = require("koreeder_reader")
 local SettingsUI    = require("koreeder_settings_ui")
+local T             = require("koreeder_i18n").t
 
 -- Individual tappable article row
 local ArticleRow = InputContainer:extend{
@@ -163,6 +163,7 @@ end
 -- Main Reeder Article List Screen
 local FeedList = InputContainer:extend{
     filter_mode           = "unread", -- "unread" | "starred" | "all" | "category" | "feed"
+    unread_only           = nil,      -- nil = auto by filter_mode; true = ● unread only; false = ○ all
     filter_category_title = nil,
     filter_feed_id        = nil,
     filter_feed_title     = nil,
@@ -176,6 +177,9 @@ local FeedList = InputContainer:extend{
 function FeedList:init()
     self.cfg = Config.load()
     self.state = self.state or Store.load()
+    if self.unread_only == nil then
+        self.unread_only = (self.filter_mode == "unread" or self.filter_mode == "category")
+    end
     self.dimen = Geom:new{
         x = 0, y = 0,
         w = Screen:getWidth(),
@@ -218,35 +222,41 @@ end
 function FeedList:_getFilteredEntries()
     local out = {}
     for _, e in ipairs(self.state.entries or {}) do
-        if self.filter_mode == "unread" then
-            if e.status ~= "read" then table.insert(out, e) end
-        elseif self.filter_mode == "starred" then
-            if e.starred then table.insert(out, e) end
+        local match_scope = true
+        if self.filter_mode == "starred" then
+            match_scope = (e.starred == true)
         elseif self.filter_mode == "category" then
             local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
-            if cat == self.filter_category_title and e.status ~= "read" then
+            match_scope = (cat == self.filter_category_title)
+        elseif self.filter_mode == "feed" then
+            match_scope = (e.feed_id == self.filter_feed_id)
+        end
+        if match_scope then
+            if (not self.unread_only) or (e.status ~= "read") then
                 table.insert(out, e)
             end
-        elseif self.filter_mode == "feed" then
-            if e.feed_id == self.filter_feed_id then table.insert(out, e) end
-        else
-            table.insert(out, e)
         end
     end
     return out
 end
 
+function FeedList:toggleUnreadOnly()
+    self.unread_only = not self.unread_only
+    self.page = 1
+    self:_refreshView()
+end
+
 function FeedList:_getTitle()
     if self.filter_mode == "unread" then
-        return _("Unread")
+        return self.unread_only and T("Unread") or T("All")
     elseif self.filter_mode == "starred" then
-        return _("Starred")
+        return T("Starred")
     elseif self.filter_mode == "all" then
-        return _("All Cached")
+        return self.unread_only and T("Unread") or T("All")
     elseif self.filter_mode == "category" then
-        return self.filter_category_title or _("Folder")
+        return self.filter_category_title or T("Folder")
     elseif self.filter_mode == "feed" then
-        return self.filter_feed_title or _("Feed")
+        return self.filter_feed_title or T("Feed")
     end
     return "KO Reeder"
 end
@@ -254,7 +264,7 @@ end
 function FeedList:_getSubtitle(count)
     local pending = Store.countPending(self.state)
     if pending > 0 then
-        return string.format("%d · %d pending", count, pending)
+        return string.format(T("%d · %d pending"), count, pending)
     end
     return string.format("%d", count)
 end
@@ -279,7 +289,7 @@ function FeedList:_refreshView()
         close_callback = function() UIManager:close(self) end,
     }
 
-    local btn_w = math.floor(w / 4)
+    local btn_w = math.floor(w / 5)
     local icon_sz = Screen:scaleBySize(26)
     local footer_bar = HorizontalGroup:new{
         align = "center",
@@ -291,6 +301,12 @@ function FeedList:_refreshView()
             bordersize = 0,
             enabled = self.page > 1,
             callback = function() self:onPrevPage() end,
+        },
+        Button:new{
+            text = self.unread_only and "●" or "○",
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:toggleUnreadOnly() end,
         },
         Button:new{
             text = string.format("%d / %d", self.page, total_pages),
@@ -310,7 +326,7 @@ function FeedList:_refreshView()
             icon = "chevron.right",
             icon_width = icon_sz,
             icon_height = icon_sz,
-            width = w - btn_w * 3,
+            width = w - btn_w * 4,
             bordersize = 0,
             enabled = self.page < total_pages,
             callback = function() self:onNextPage() end,
@@ -330,7 +346,7 @@ function FeedList:_refreshView()
         table.insert(rows, CenterContainer:new{
             dimen = Geom:new{ w = w, h = list_h },
             TextBoxWidget:new{
-                text = _("No articles here.\nTap Sync at the bottom to pull unread articles from Miniflux."),
+                text = T("No articles.\nTap Sync below."),
                 face = Font:getFace("infofont", 18),
                 width = w - Screen:scaleBySize(64),
                 alignment = "center",
@@ -433,7 +449,7 @@ function FeedList:showArticleActions(entry)
         buttons = {
             {
                 {
-                    text = (entry.status == "read") and _("Mark as Unread") or _("Mark as Read"),
+                    text = (entry.status == "read") and T("Mark Unread") or T("Mark Read (Single)"),
                     callback = function()
                         UIManager:close(dialog)
                         local next_st = (entry.status == "read") and "unread" or "read"
@@ -445,7 +461,7 @@ function FeedList:showArticleActions(entry)
             },
             {
                 {
-                    text = entry.starred and _("Unstar") or _("Star"),
+                    text = entry.starred and T("Unstar") or T("Star"),
                     callback = function()
                         UIManager:close(dialog)
                         Store.toggleEntryStar(self.state, entry.id)
@@ -456,7 +472,7 @@ function FeedList:showArticleActions(entry)
             },
             {
                 {
-                    text = _("Cancel"),
+                    text = T("Cancel"),
                     callback = function() UIManager:close(dialog) end,
                 },
             },
@@ -468,23 +484,25 @@ end
 function FeedList:showFilterMenu()
     local dialog
     dialog = ButtonDialog:new{
-        title = _("Filter View"),
+        title = T("Filter"),
         buttons = {
             {
                 {
-                    text = _("Unread"),
+                    text = T("Unread"),
                     callback = function()
                         UIManager:close(dialog)
                         self.filter_mode = "unread"
+                        self.unread_only = true
                         self.page = 1
                         self:_refreshView()
                     end,
                 },
                 {
-                    text = _("Starred"),
+                    text = T("Starred"),
                     callback = function()
                         UIManager:close(dialog)
                         self.filter_mode = "starred"
+                        self.unread_only = false
                         self.page = 1
                         self:_refreshView()
                     end,
@@ -492,17 +510,18 @@ function FeedList:showFilterMenu()
             },
             {
                 {
-                    text = _("By Feed…"),
+                    text = T("By Feed…"),
                     callback = function()
                         UIManager:close(dialog)
                         self:showFeedPicker()
                     end,
                 },
                 {
-                    text = _("All Cached"),
+                    text = T("All"),
                     callback = function()
                         UIManager:close(dialog)
                         self.filter_mode = "all"
+                        self.unread_only = false
                         self.page = 1
                         self:_refreshView()
                     end,
@@ -524,20 +543,21 @@ function FeedList:showFeedPicker()
         end
         table.insert(items, {
             text = f.title,
-            mandatory = tostring(unread_cnt),
+            mandatory = unread_cnt > 0 and tostring(unread_cnt) or "",
             feed_id = f.id,
             feed_title = f.title,
         })
     end
     local picker
     picker = Menu:new{
-        title = _("Select Feed"),
+        title = T("Feed"),
         item_table = items,
         onMenuSelect = function(_, item)
             UIManager:close(picker)
             self.filter_mode = "feed"
             self.filter_feed_id = item.feed_id
             self.filter_feed_title = item.feed_title
+            self.unread_only = false
             self.page = 1
             self:_refreshView()
         end,
@@ -548,20 +568,18 @@ end
 function FeedList:showMainMenu()
     local dialog
     dialog = ButtonDialog:new{
-        title = _("KO Reeder"),
+        title = "KO Reeder",
         buttons = {
             {
                 {
-                    text = _("Sync with Miniflux Now"),
+                    text = T("Sync"),
                     callback = function()
                         UIManager:close(dialog)
                         self:syncNow()
                     end,
                 },
-            },
-            {
                 {
-                    text = _("Filter (Unread / Starred / Feed)"),
+                    text = T("Filter"),
                     callback = function()
                         UIManager:close(dialog)
                         self:showFilterMenu()
@@ -570,7 +588,7 @@ function FeedList:showMainMenu()
             },
             {
                 {
-                    text = _("Mark Current Page as Read"),
+                    text = T("Mark Page Read"),
                     callback = function()
                         UIManager:close(dialog)
                         self:markCurrentPageRead()
@@ -579,14 +597,14 @@ function FeedList:showMainMenu()
             },
             {
                 {
-                    text = _("Trigger Server Refresh"),
+                    text = T("Refresh Server"),
                     callback = function()
                         UIManager:close(dialog)
                         self:triggerServerRefresh()
                     end,
                 },
                 {
-                    text = _("Settings"),
+                    text = T("Settings"),
                     callback = function()
                         UIManager:close(dialog)
                         SettingsUI.showMenu(function()
@@ -613,7 +631,7 @@ function FeedList:markCurrentPageRead()
     end
     self:_refreshView()
     self:_notifyParent()
-    UIManager:show(Notification:new{ text = _("Page marked as read") })
+    UIManager:show(Notification:new{ text = T("Page marked read") })
 end
 
 function FeedList:syncNow()
@@ -627,7 +645,7 @@ function FeedList:syncNow()
     end
 
     NetworkMgr:runWhenOnline(function()
-        local msg = InfoMessage:new{ text = _("Syncing with Miniflux…") }
+        local msg = InfoMessage:new{ text = T("Syncing…") }
         UIManager:show(msg)
         UIManager:forceRePaint()
 
@@ -644,11 +662,11 @@ function FeedList:syncNow()
             self:_refreshView()
             self:_notifyParent()
             UIManager:show(Notification:new{
-                text = string.format(_("Synced %d entries"), #(self.state.entries or {})),
+                text = string.format(T("Synced %d"), #(self.state.entries or {})),
             })
         else
             UIManager:show(InfoMessage:new{
-                text = _("Sync failed:\n") .. tostring(err),
+                text = T("Sync failed:\n") .. tostring(err),
             })
         end
     end)
@@ -659,9 +677,9 @@ function FeedList:triggerServerRefresh()
     NetworkMgr:runWhenOnline(function()
         local _, err = API.refreshAllFeeds(self.cfg)
         if err then
-            UIManager:show(InfoMessage:new{ text = _("Refresh failed: ") .. tostring(err) })
+            UIManager:show(InfoMessage:new{ text = T("Refresh failed: ") .. tostring(err) })
         else
-            UIManager:show(Notification:new{ text = _("Miniflux background refresh triggered") })
+            UIManager:show(Notification:new{ text = T("Server refresh triggered") })
         end
     end)
 end

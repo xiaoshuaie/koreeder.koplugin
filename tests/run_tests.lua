@@ -36,6 +36,7 @@ local PLUGIN_FILES = {
     "_meta.lua",
     "main.lua",
     "koreeder_config.lua",
+    "koreeder_i18n.lua",
     "koreeder_api.lua",
     "koreeder_store.lua",
     "koreeder_imgcache.lua",
@@ -538,6 +539,14 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     assertEq(#filtered, 1, "News unread filtered count")
     assertEq(filtered[1].id, 201, "filtered entry id")
 
+    -- Reeder ● / ○ unread-only toggle: turning unread_only off reveals read entry 202 in News too
+    list:toggleUnreadOnly()
+    assertEq(list.unread_only, false, "unread_only toggled to false (○)")
+    assertEq(#list:_getFilteredEntries(), 2, "all News entries shown when ○")
+    list:toggleUnreadOnly()
+    assertEq(list.unread_only, true, "unread_only toggled back to true (●)")
+    assertEq(#list:_getFilteredEntries(), 1, "only unread News entry shown when ●")
+
     local rows_group = list[1][1][2]
     local first_row = rows_group[1]
     first_row:paintTo(nil, 0, 220)
@@ -561,6 +570,23 @@ test("main: onCloseDocument auto-reopens KO Reeder for ./koreeder/articles/ path
     plugin.onOpenKOReeder = function() reopened = true end
     plugin:onCloseDocument()
     assertEq(reopened, true, "auto-reopened KO Reeder for relative ./koreeder/articles/ path")
+end)
+
+test("i18n: switches cleanly between zh, en, and auto", function()
+    local I18n = require("koreeder_i18n")
+    Config.set("language", "zh")
+    assertEq(I18n.getLang(), "zh", "explicit zh")
+    assertEq(I18n.t("Unread"), "未读", "zh Unread")
+    assertEq(I18n.t("Starred"), "星标", "zh Starred")
+
+    Config.set("language", "en")
+    assertEq(I18n.getLang(), "en", "explicit en")
+    assertEq(I18n.t("Unread"), "Unread", "en Unread")
+
+    Config.set("language", "auto")
+    G_reader_settings = { readSetting = function(_, k) return k == "language" and "zh_CN" or nil end }
+    assertEq(I18n.getLang(), "zh", "auto detects zh_CN from KOReader")
+    G_reader_settings = nil
 end)
 
 -- Cleanup temp dir

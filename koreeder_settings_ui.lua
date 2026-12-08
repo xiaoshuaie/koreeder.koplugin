@@ -1,5 +1,6 @@
--- KO Reeder: Settings UI
--- Allows editing Miniflux server URLs, credentials, and reader preferences on-device.
+-- KO Reeder: Concise Internationalized Settings UI
+-- Supports Auto / 简体中文 / English language switching, Miniflux server config,
+-- time-window sync, image caching, and reading preferences.
 
 local ButtonDialog     = require("ui/widget/buttondialog")
 local InfoMessage      = require("ui/widget/infomessage")
@@ -7,11 +8,11 @@ local MultiInputDialog = require("ui/widget/multiinputdialog")
 local NetworkMgr       = require("ui/network/manager")
 local SpinWidget       = require("ui/widget/spinwidget")
 local UIManager        = require("ui/uimanager")
-local _                = require("gettext")
 
 local Config   = require("koreeder_config")
 local API      = require("koreeder_api")
 local ImgCache = require("koreeder_imgcache")
+local T        = require("koreeder_i18n").t
 
 local SettingsUI = {}
 
@@ -19,45 +20,45 @@ function SettingsUI.showServerDialog(on_saved)
     local cfg = Config.load()
     local dialog
     dialog = MultiInputDialog:new{
-        title = _("Miniflux Server Settings"),
+        title = T("Server Settings"),
         fields = {
             {
                 text = cfg.server_url or "",
-                description = _("Primary Server URL"),
+                description = T("Server URL"),
                 hint = "https://miniflux.example.com",
             },
             {
                 text = cfg.fallback_url or "",
-                description = _("Fallback URL (optional, e.g. LAN / Tailscale)"),
+                description = T("Fallback URL (optional)"),
                 hint = "http://192.168.1.10:8080",
             },
             {
                 text = cfg.username or "",
-                description = _("Username (leave blank if using API Token)"),
+                description = T("Username (or blank for Token)"),
                 hint = "username",
             },
             {
                 text = cfg.password or "",
-                description = _("Password"),
+                description = T("Password"),
                 text_type = "password",
                 hint = "password",
             },
             {
                 text = cfg.api_token or "",
-                description = _("API Token (optional, overrides user/pass)"),
+                description = T("API Token (optional)"),
                 hint = "Miniflux X-Auth-Token",
             },
         },
         buttons = {
             {
                 {
-                    text = _("Cancel"),
+                    text = T("Cancel"),
                     callback = function()
                         UIManager:close(dialog)
                     end,
                 },
                 {
-                    text = _("Test & Save"),
+                    text = T("Test & Save"),
                     is_enter_default = true,
                     callback = function()
                         local fields = dialog:getFields()
@@ -73,13 +74,13 @@ function SettingsUI.showServerDialog(on_saved)
                             local me, err = API.testConnection(cfg)
                             if me then
                                 UIManager:show(InfoMessage:new{
-                                    text = string.format(_("Connected as %s!"), me.username or "ok"),
+                                    text = string.format(T("Connected: %s"), me.username or "ok"),
                                     timeout = 2,
                                 })
                                 if on_saved then on_saved(cfg) end
                             else
                                 UIManager:show(InfoMessage:new{
-                                    text = _("Saved, but connection test failed:\n") .. tostring(err),
+                                    text = T("Saved, test failed:\n") .. tostring(err),
                                 })
                             end
                         end)
@@ -90,6 +91,22 @@ function SettingsUI.showServerDialog(on_saved)
     }
     UIManager:show(dialog)
     dialog:onShowKeyboard()
+end
+
+local LANG_ORDER = { "auto", "zh", "en" }
+local function formatLang(lang)
+    if lang == "zh" then return "中文" end
+    if lang == "en" then return "English" end
+    return T("Auto")
+end
+local function nextLang(cur)
+    cur = cur or "auto"
+    for i, v in ipairs(LANG_ORDER) do
+        if v == cur then
+            return LANG_ORDER[(i % #LANG_ORDER) + 1]
+        end
+    end
+    return "auto"
 end
 
 function SettingsUI.showMenu(on_changed)
@@ -106,8 +123,8 @@ function SettingsUI.showMenu(on_changed)
     local SYNC_WINDOWS = { 7, 14, 30, 90, 0 }
     local function formatSyncWindow(days)
         days = tonumber(days) or 14
-        if days <= 0 then return _("All") end
-        return string.format(_("%d days"), days)
+        if days <= 0 then return T("All") end
+        return string.format(T("%d days"), days)
     end
     local function nextSyncWindow(cur)
         cur = tonumber(cur) or 14
@@ -120,11 +137,11 @@ function SettingsUI.showMenu(on_changed)
     end
 
     dialog = ButtonDialog:new{
-        title = _("KO Reeder Settings"),
+        title = T("Settings"),
         buttons = {
             {
                 {
-                    text = _("Server & Account: ") .. (cfg.server_url ~= "" and cfg.server_url or _("Not set")),
+                    text = T("Server") .. ": " .. (cfg.server_url ~= "" and cfg.server_url or T("Not set")),
                     callback = function()
                         UIManager:close(dialog)
                         SettingsUI.showServerDialog(on_changed)
@@ -133,14 +150,30 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
-                    text = _("Article Images: ") .. (cfg.show_images and _("On") or _("Off")),
+                    text = T("Language: ") .. formatLang(cfg.language),
+                    callback = function()
+                        Config.set("language", nextLang(cfg.language))
+                        reopen()
+                    end,
+                },
+                {
+                    text = T("Window: ") .. formatSyncWindow(cfg.sync_days),
+                    callback = function()
+                        Config.set("sync_days", nextSyncWindow(cfg.sync_days))
+                        reopen()
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Images: ") .. (cfg.show_images and T("On") or T("Off")),
                     callback = function()
                         Config.set("show_images", not cfg.show_images)
                         reopen()
                     end,
                 },
                 {
-                    text = _("List Excerpt: ") .. (cfg.show_excerpt and _("On") or _("Off")),
+                    text = T("Excerpt: ") .. (cfg.show_excerpt and T("On") or T("Off")),
                     callback = function()
                         Config.set("show_excerpt", not cfg.show_excerpt)
                         reopen()
@@ -149,23 +182,32 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
-                    text = _("Mark Read on Open: ") .. (cfg.mark_read_on_open and _("On") or _("Off")),
+                    text = T("Auto Read: ") .. (cfg.mark_read_on_open and T("On") or T("Off")),
                     callback = function()
                         Config.set("mark_read_on_open", not cfg.mark_read_on_open)
                         reopen()
                     end,
                 },
                 {
-                    text = string.format(_("Items / Page: %d"), cfg.items_per_page),
+                    text = T("Hide Empty: ") .. (cfg.hide_empty_folders and T("On") or T("Off")),
+                    callback = function()
+                        Config.set("hide_empty_folders", not cfg.hide_empty_folders)
+                        reopen()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(T("Per Page: %d"), cfg.items_per_page),
                     callback = function()
                         UIManager:close(dialog)
                         local spin = SpinWidget:new{
-                            title_text = _("Articles per Page"),
+                            title_text = T("Articles / Page"),
                             value = cfg.items_per_page,
                             value_min = 4,
                             value_max = 12,
                             value_step = 1,
-                            ok_text = _("Save"),
+                            ok_text = T("Save"),
                             callback = function(s)
                                 Config.set("items_per_page", s.value)
                                 if on_changed then on_changed() end
@@ -174,26 +216,17 @@ function SettingsUI.showMenu(on_changed)
                         UIManager:show(spin)
                     end,
                 },
-            },
-            {
                 {
-                    text = _("Sync Window: ") .. formatSyncWindow(cfg.sync_days),
-                    callback = function()
-                        Config.set("sync_days", nextSyncWindow(cfg.sync_days))
-                        reopen()
-                    end,
-                },
-                {
-                    text = string.format(_("Reader Font Size: %d"), cfg.reader_font_size),
+                    text = string.format(T("Font Size: %d"), cfg.reader_font_size),
                     callback = function()
                         UIManager:close(dialog)
                         local spin = SpinWidget:new{
-                            title_text = _("Article Font Size"),
+                            title_text = T("Font Size: %d"):gsub(": %%d", ""),
                             value = cfg.reader_font_size,
                             value_min = 14,
                             value_max = 36,
                             value_step = 2,
-                            ok_text = _("Save"),
+                            ok_text = T("Save"),
                             callback = function(s)
                                 Config.set("reader_font_size", s.value)
                                 if on_changed then on_changed() end
@@ -205,14 +238,14 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
-                    text = _("Cache Images on Sync: ") .. (cfg.cache_images_on_sync and _("On") or _("Off")),
+                    text = T("Cache Imgs: ") .. (cfg.cache_images_on_sync and T("On") or T("Off")),
                     callback = function()
                         Config.set("cache_images_on_sync", not cfg.cache_images_on_sync)
                         reopen()
                     end,
                 },
                 {
-                    text = string.format(_("Clear Cache (%d · %.1f MB)"), img_count, img_mb),
+                    text = string.format(T("Clear (%d · %.1fM)"), img_count, img_mb),
                     callback = function()
                         ImgCache.clearAll()
                         reopen()
@@ -221,16 +254,7 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
-                    text = _("Hide Empty Folders: ") .. (cfg.hide_empty_folders and _("On") or _("Off")),
-                    callback = function()
-                        Config.set("hide_empty_folders", not cfg.hide_empty_folders)
-                        reopen()
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Close"),
+                    text = T("Close"),
                     callback = function()
                         UIManager:close(dialog)
                     end,

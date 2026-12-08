@@ -26,13 +26,13 @@ local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
-local _               = require("gettext")
 
 local Config     = require("koreeder_config")
 local API        = require("koreeder_api")
 local Store      = require("koreeder_store")
 local FeedList   = require("koreeder_list")
 local SettingsUI = require("koreeder_settings_ui")
+local T          = require("koreeder_i18n").t
 
 -- Single minimalist navigation row: [Label                    12]
 local NavRow = InputContainer:extend{
@@ -222,8 +222,8 @@ function ReederHome:_refreshView()
     local unread_total, starred_total, all_total, folders = self:_computeStats()
     local pending = Store.countPending(self.state)
     local subtitle = pending > 0
-        and string.format("%d unread · %d pending", unread_total, pending)
-        or  string.format("%d unread", unread_total)
+        and string.format(T("%d unread · %d pending"), unread_total, pending)
+        or  string.format(T("%d unread"), unread_total)
 
     local title_bar = TitleBar:new{
         width = w,
@@ -324,19 +324,19 @@ function ReederHome:_refreshView()
 
     -- Smart Views (Reeder top section)
     addRow{
-        label = _("Unread"),
+        label = T("Unread"),
         count = unread_total,
         bold  = true,
         on_tap = function() self:openList("unread") end,
     }
     addRow{
-        label = _("Starred"),
+        label = T("Starred"),
         count = starred_total,
         bold  = true,
         on_tap = function() self:openList("starred") end,
     }
     addRow{
-        label = _("All Cached"),
+        label = T("All"),
         count = all_total,
         bold  = false,
         on_tap = function() self:openList("all") end,
@@ -353,8 +353,8 @@ function ReederHome:_refreshView()
     if #folders == 0 then
         local empty_h = math.max(0, body_h - used_h)
         local empty_msg = Config.isConfigured(self.cfg)
-            and _("No folders yet.\nTap Sync below to pull feeds from Miniflux.")
-            or  _("Miniflux server not configured.\nTap ☰ at top-left → Server Settings to connect.")
+            and T("No folders.\nTap Sync below.")
+            or  T("Server not set.\nTap ☰ → Server.")
         table.insert(list, CenterContainer:new{
             dimen = Geom:new{ w = w, h = empty_h },
             TextBoxWidget:new{
@@ -446,7 +446,7 @@ function ReederHome:showFolderActions(category_title)
         buttons = {
             {
                 {
-                    text = _("Feeds in Folder…"),
+                    text = T("Feeds in Folder…"),
                     callback = function()
                         UIManager:close(dialog)
                         self:showFeedPicker(category_title)
@@ -455,7 +455,7 @@ function ReederHome:showFolderActions(category_title)
             },
             {
                 {
-                    text = _("Mark Folder as Read"),
+                    text = T("Mark Read"),
                     callback = function()
                         UIManager:close(dialog)
                         self:markFolderRead(category_title)
@@ -464,7 +464,7 @@ function ReederHome:showFolderActions(category_title)
             },
             {
                 {
-                    text = _("Cancel"),
+                    text = T("Cancel"),
                     callback = function() UIManager:close(dialog) end,
                 },
             },
@@ -484,7 +484,7 @@ function ReederHome:markFolderRead(category_title)
     end
     self:_refreshView()
     UIManager:show(Notification:new{
-        text = string.format(_("Marked %d articles read"), changed),
+        text = string.format(T("Marked %d read"), changed),
     })
 end
 
@@ -509,7 +509,7 @@ function ReederHome:showFeedPicker(category_title)
     end
     local picker
     picker = Menu:new{
-        title = category_title or _("All Feeds"),
+        title = category_title or T("All Feeds"),
         item_table = items,
         onMenuSelect = function(_, item)
             UIManager:close(picker)
@@ -525,20 +525,18 @@ end
 function ReederHome:showMainMenu()
     local dialog
     dialog = ButtonDialog:new{
-        title = _("KO Reeder"),
+        title = "KO Reeder",
         buttons = {
             {
                 {
-                    text = _("Sync with Miniflux Now"),
+                    text = T("Sync"),
                     callback = function()
                         UIManager:close(dialog)
                         self:syncNow()
                     end,
                 },
-            },
-            {
                 {
-                    text = _("Server & Account Settings"),
+                    text = T("Server"),
                     callback = function()
                         UIManager:close(dialog)
                         SettingsUI.showServerDialog(function(new_cfg)
@@ -550,7 +548,7 @@ function ReederHome:showMainMenu()
             },
             {
                 {
-                    text = _("Hide Empty Folders: ") .. (self.cfg.hide_empty_folders and _("On") or _("Off")),
+                    text = T("Hide Empty: ") .. (self.cfg.hide_empty_folders and T("On") or T("Off")),
                     callback = function()
                         UIManager:close(dialog)
                         self.cfg = Config.set("hide_empty_folders", not self.cfg.hide_empty_folders)
@@ -561,14 +559,14 @@ function ReederHome:showMainMenu()
             },
             {
                 {
-                    text = _("All Feeds…"),
+                    text = T("All Feeds…"),
                     callback = function()
                         UIManager:close(dialog)
                         self:showFeedPicker(nil)
                     end,
                 },
                 {
-                    text = _("Trigger Server Refresh"),
+                    text = T("Refresh Server"),
                     callback = function()
                         UIManager:close(dialog)
                         self:triggerServerRefresh()
@@ -577,7 +575,7 @@ function ReederHome:showMainMenu()
             },
             {
                 {
-                    text = _("Preferences"),
+                    text = T("Preferences"),
                     callback = function()
                         UIManager:close(dialog)
                         SettingsUI.showMenu(function()
@@ -587,7 +585,7 @@ function ReederHome:showMainMenu()
                     end,
                 },
                 {
-                    text = _("Close"),
+                    text = T("Close"),
                     callback = function() UIManager:close(dialog) end,
                 },
             },
@@ -607,7 +605,7 @@ function ReederHome:syncNow()
     end
 
     NetworkMgr:runWhenOnline(function()
-        local msg = InfoMessage:new{ text = _("Syncing with Miniflux…") }
+        local msg = InfoMessage:new{ text = T("Syncing…") }
         UIManager:show(msg)
         UIManager:forceRePaint()
 
@@ -623,11 +621,11 @@ function ReederHome:syncNow()
             self.page = 1
             self:_refreshView()
             UIManager:show(Notification:new{
-                text = string.format(_("Synced %d entries"), #(self.state.entries or {})),
+                text = string.format(T("Synced %d"), #(self.state.entries or {})),
             })
         else
             UIManager:show(InfoMessage:new{
-                text = _("Sync failed:\n") .. tostring(err),
+                text = T("Sync failed:\n") .. tostring(err),
             })
         end
     end)
@@ -638,9 +636,9 @@ function ReederHome:triggerServerRefresh()
     NetworkMgr:runWhenOnline(function()
         local _, err = API.refreshAllFeeds(self.cfg)
         if err then
-            UIManager:show(InfoMessage:new{ text = _("Refresh failed: ") .. tostring(err) })
+            UIManager:show(InfoMessage:new{ text = T("Refresh failed: ") .. tostring(err) })
         else
-            UIManager:show(Notification:new{ text = _("Miniflux background refresh triggered") })
+            UIManager:show(Notification:new{ text = T("Server refresh triggered") })
         end
     end)
 end

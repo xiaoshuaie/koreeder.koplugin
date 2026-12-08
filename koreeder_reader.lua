@@ -23,12 +23,12 @@ local TitleBar         = require("ui/widget/titlebar")
 local UIManager        = require("ui/uimanager")
 local VerticalGroup    = require("ui/widget/verticalgroup")
 local lfs              = require("libs/libkoreader-lfs")
-local _                = require("gettext")
 
 local Config   = require("koreeder_config")
 local API      = require("koreeder_api")
 local Store    = require("koreeder_store")
 local ImgCache = require("koreeder_imgcache")
+local T        = require("koreeder_i18n").t
 
 local ArticleReader = InputContainer:extend{
     entries      = nil,
@@ -229,7 +229,7 @@ function ArticleReader:_buildLayout(restore_ratio)
 
     local title_bar = TitleBar:new{
         width = w,
-        title = entry.title or _("Article"),
+        title = entry.title or T("Article"),
         subtitle = buildSubtitle(entry),
         title_shrink_font_to_fit = true,
         subtitle_truncate_left = false,
@@ -417,7 +417,7 @@ function ArticleReader:goNextArticle()
         self.index = self.index + 1
         self:_openCurrent()
     else
-        UIManager:show(Notification:new{ text = _("Already at last article") })
+        UIManager:show(Notification:new{ text = T("Last article") })
     end
 end
 
@@ -426,7 +426,7 @@ function ArticleReader:goPrevArticle()
         self.index = self.index - 1
         self:_openCurrent()
     else
-        UIManager:show(Notification:new{ text = _("Already at first article") })
+        UIManager:show(Notification:new{ text = T("First article") })
     end
 end
 
@@ -472,8 +472,8 @@ function ArticleReader:toggleStar()
     end
     UIManager:show(Notification:new{
         text = starred
-            and (synced and _("Starred (synced)") or _("Starred (will sync)"))
-            or  (synced and _("Unstarred (synced)") or _("Unstarred (will sync)")),
+            and (synced and T("Starred (synced)") or T("Starred (pending)"))
+            or  (synced and T("Unstarred (synced)") or T("Unstarred (pending)")),
     })
 end
 
@@ -485,7 +485,7 @@ function ArticleReader:toggleRead()
     self:_flushIfOnline()
     if self.on_update then self.on_update() end
     UIManager:show(Notification:new{
-        text = (next_status == "read") and _("Marked read") or _("Marked unread"),
+        text = (next_status == "read") and T("Marked read") or T("Marked unread"),
     })
 end
 
@@ -493,7 +493,7 @@ function ArticleReader:fetchFullText()
     local entry = self:_currentEntry()
     if not entry then return end
     NetworkMgr:runWhenOnline(function()
-        local msg = InfoMessage:new{ text = _("Fetching full text from Miniflux…") }
+        local msg = InfoMessage:new{ text = T("Fetching full text…") }
         UIManager:show(msg)
         UIManager:forceRePaint()
         local res, err = API.fetchOriginalContent(self.cfg, entry.id)
@@ -504,7 +504,7 @@ function ArticleReader:fetchFullText()
             UIManager:setDirty(self, "full")
         else
             UIManager:show(InfoMessage:new{
-                text = _("Full-text fetch failed:\n") .. tostring(err or "empty content"),
+                text = T("Full-text failed:\n") .. tostring(err or "empty"),
                 timeout = 3,
             })
         end
@@ -517,11 +517,11 @@ function ArticleReader:showArticleMenu()
     local w = Screen:getWidth()
     local dialog
     dialog = ButtonDialog:new{
-        title = entry.feed_title or _("Article"),
+        title = entry.feed_title or T("Article"),
         buttons = {
             {
                 {
-                    text = _("Back to Folders"),
+                    text = T("Back to Folders"),
                     callback = function()
                         UIManager:close(dialog)
                         self:_flushIfOnline()
@@ -533,7 +533,7 @@ function ArticleReader:showArticleMenu()
                     end,
                 },
                 {
-                    text = _("Open in KOReader Reader"),
+                    text = T("Native Reader"),
                     callback = function()
                         UIManager:close(dialog)
                         self:openInNativeReader()
@@ -542,14 +542,14 @@ function ArticleReader:showArticleMenu()
             },
             {
                 {
-                    text = (entry.status == "read") and _("Mark as Unread") or _("Mark as Read"),
+                    text = (entry.status == "read") and T("Mark Unread") or T("Mark Read (Single)"),
                     callback = function()
                         UIManager:close(dialog)
                         self:toggleRead()
                     end,
                 },
                 {
-                    text = entry.starred and _("Unstar") or _("Star"),
+                    text = entry.starred and T("Unstar") or T("Star"),
                     callback = function()
                         UIManager:close(dialog)
                         self:toggleStar()
@@ -558,14 +558,14 @@ function ArticleReader:showArticleMenu()
             },
             {
                 {
-                    text = _("Fetch Full Text"),
+                    text = T("Fetch Full Text"),
                     callback = function()
                         UIManager:close(dialog)
                         self:fetchFullText()
                     end,
                 },
                 {
-                    text = _("QR Link"),
+                    text = T("QR Link"),
                     enabled = entry.url ~= nil and entry.url ~= "",
                     callback = function()
                         UIManager:close(dialog)
@@ -600,7 +600,8 @@ function ArticleReader:showTypographyDialog()
 
     local font_row = {}
     for _, preset in ipairs(FONT_PRESETS) do
-        local label = (preset.id == ff) and ("[" .. preset.label .. "]") or preset.label
+        local name = T(preset.label)
+        local label = (preset.id == ff) and ("[" .. name .. "]") or name
         table.insert(font_row, {
             text = label,
             callback = function()
@@ -611,7 +612,7 @@ function ArticleReader:showTypographyDialog()
     end
 
     dialog = ButtonDialog:new{
-        title = _("Typography"),
+        title = T("Typography"),
         buttons = {
             {
                 {
@@ -623,7 +624,7 @@ function ArticleReader:showTypographyDialog()
                     end,
                 },
                 {
-                    text = string.format(_("Size: %d"), fs),
+                    text = string.format(T("Size: %d"), fs),
                     enabled = false,
                 },
                 {
@@ -637,7 +638,7 @@ function ArticleReader:showTypographyDialog()
             },
             {
                 {
-                    text = _("Tighter"),
+                    text = T("Tighter"),
                     enabled = lh > 1.25,
                     callback = function()
                         local next_lh = math.max(1.25, math.floor((lh - 0.1) * 100 + 0.5) / 100)
@@ -646,11 +647,11 @@ function ArticleReader:showTypographyDialog()
                     end,
                 },
                 {
-                    text = string.format(_("Line: %.2f"), lh),
+                    text = string.format(T("Line: %.2f"), lh),
                     enabled = false,
                 },
                 {
-                    text = _("Wider"),
+                    text = T("Wider"),
                     enabled = lh < 2.05,
                     callback = function()
                         local next_lh = math.min(2.05, math.floor((lh + 0.1) * 100 + 0.5) / 100)
@@ -663,7 +664,7 @@ function ArticleReader:showTypographyDialog()
             { font_row[3], font_row[4] },
             {
                 {
-                    text = _("Done"),
+                    text = T("Done"),
                     callback = function()
                         UIManager:close(dialog)
                     end,
@@ -753,7 +754,7 @@ function ArticleReader:openInNativeReader()
     local html_path = string.format("%s/article_%s.html", articles_dir, tostring(entry.id or os.time()))
     local f = io.open(html_path, "wb")
     if not f then
-        UIManager:show(InfoMessage:new{ text = _("Failed to write temporary HTML file.") })
+        UIManager:show(InfoMessage:new{ text = T("Failed to export HTML.") })
         return
     end
     f:write(html)
@@ -783,7 +784,7 @@ function ArticleReader:openInNativeReader()
         end)
         UIManager:scheduleIn(0.3, function()
             UIManager:show(Notification:new{
-                text = _("Tap top edge to exit, or hold top-left → KO Reeder"),
+                text = T("Top edge to exit · Hold top-left → KO Reeder"),
                 timeout = 3,
             })
         end)
