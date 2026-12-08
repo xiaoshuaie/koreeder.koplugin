@@ -274,8 +274,16 @@ package.preload["apps/reader/readerui"] = function()
 end
 
 local ScrollHtmlWidget = makeWidgetClass("ScrollHtmlWidget")
+function ScrollHtmlWidget:init()
+    self.htmlbox_widget = { page_number = 1, page_count = 2 }
+end
 function ScrollHtmlWidget:scrollText(dir)
     table.insert(mock_scroll_calls, dir)
+    if dir > 0 and self.htmlbox_widget.page_number < self.htmlbox_widget.page_count then
+        self.htmlbox_widget.page_number = self.htmlbox_widget.page_number + 1
+    elseif dir < 0 and self.htmlbox_widget.page_number > 1 then
+        self.htmlbox_widget.page_number = self.htmlbox_widget.page_number - 1
+    end
 end
 package.preload["ui/widget/scrollhtmlwidget"] = function() return ScrollHtmlWidget end
 
@@ -470,9 +478,11 @@ test("ui: ReederHome hide_empty_folders and NavRow paintTo updates dimen", funct
     assertEq(first_row.ges_events.Tap[1].range().y, 140, "NavRow Tap GestureRange dynamic y")
 end)
 
-test("ui: ArticleReader scrollText and openInNativeReader HTML export", function()
+test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and native Reader export", function()
     local ArticleReader = require("koreeder_reader")
     local state = Store.load()
+    Store.setEntryStatus(state, 201, "unread")
+    Store.setEntryStatus(state, 202, "unread")
     mock_scroll_calls = {}
     mock_reader_opened = nil
 
@@ -481,10 +491,20 @@ test("ui: ArticleReader scrollText and openInNativeReader HTML export", function
         index = 1,
         state = state,
     }
+    -- Page 1 -> Page 2 inside article 1
     reader:onNextPage()
+    assertEq(mock_scroll_calls[1], 1, "page 1 -> page 2 via scrollText(1)")
+    assertEq(reader.index, 1, "still on article 1 at page 2")
+
+    -- Page 2 (bottom!) -> automatically advances to article 2 and marks it read locally
+    reader:onNextPage()
+    assertEq(reader.index, 2, "at bottom, onNextPage advances to article 2")
+    assertEq(state.entries[2].status, "read", "article 2 marked read locally")
+    assertEq(state.pending_read["202"], true, "article 2 queued in pending_read for offline sync")
+
+    -- At top of article 2 (page 1), onPrevPage goes back to article 1
     reader:onPrevPage()
-    assertEq(mock_scroll_calls[1], 1, "onNextPage -> scrollText(1)")
-    assertEq(mock_scroll_calls[2], -1, "onPrevPage -> scrollText(-1)")
+    assertEq(reader.index, 1, "at top of article 2, onPrevPage returns to article 1")
 
     reader:openInNativeReader()
     assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "ReaderUI:showReader path")

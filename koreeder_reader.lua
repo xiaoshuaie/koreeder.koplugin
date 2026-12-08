@@ -234,6 +234,7 @@ function ArticleReader:_buildLayout()
             UIManager:close(self)
         end,
     }
+    self.title_bar = title_bar
 
     local btn_w = math.floor(w / 6)
     local icon_sz = Screen:scaleBySize(26)
@@ -305,6 +306,25 @@ function ArticleReader:_buildLayout()
         dialog = self,
     }
 
+    -- Hook ScrollHtmlWidget:scrollText so tap/swipe/key paging at the bottom
+    -- seamlessly advances to the next article (and marks read locally offline).
+    local orig_scroll = self.html_widget.scrollText
+    if orig_scroll then
+        self.html_widget.scrollText = function(hw, direction)
+            local hb = hw.htmlbox_widget
+            if direction > 0 and hb and hb.page_count and hb.page_number >= hb.page_count then
+                self:goNextArticle()
+                return
+            elseif direction < 0 and hb and hb.page_number and hb.page_number <= 1 then
+                self:goPrevArticle()
+                return
+            end
+            orig_scroll(hw, direction)
+            self:_updatePageSubtitle()
+        end
+    end
+    self:_updatePageSubtitle()
+
     self[1] = FrameContainer:new{
         width = w,
         height = h,
@@ -337,14 +357,29 @@ function ArticleReader:_buildLayout()
     }
 end
 
+function ArticleReader:_updatePageSubtitle()
+    if not self.title_bar then return end
+    local sub = string.format("%d / %d", self.index, #self.entries)
+    local hb = self.html_widget and self.html_widget.htmlbox_widget
+    if hb and hb.page_count and hb.page_count > 1 then
+        sub = string.format("%s · p.%d/%d", sub, hb.page_number or 1, hb.page_count)
+    end
+    if self.title_bar.setSubTitle then
+        self.title_bar:setSubTitle(sub, true)
+    end
+end
+
 function ArticleReader:onNextPage()
     if self.html_widget then
         if self.html_widget.scrollText then
             self.html_widget:scrollText(1)
+            return true
         elseif self.html_widget.scrollDown then
             self.html_widget:scrollDown()
+            return true
         end
     end
+    self:goNextArticle()
     return true
 end
 
@@ -352,10 +387,13 @@ function ArticleReader:onPrevPage()
     if self.html_widget then
         if self.html_widget.scrollText then
             self.html_widget:scrollText(-1)
+            return true
         elseif self.html_widget.scrollUp then
             self.html_widget:scrollUp()
+            return true
         end
     end
+    self:goPrevArticle()
     return true
 end
 
@@ -366,6 +404,10 @@ function ArticleReader:onSwipe(_, ges)
     elseif ges.direction == "east" then
         self:goPrevArticle()
         return true
+    elseif ges.direction == "north" then
+        return self:onNextPage()
+    elseif ges.direction == "south" then
+        return self:onPrevPage()
     end
     return false
 end
@@ -679,6 +721,12 @@ function ArticleReader:openInNativeReader()
     UIManager:scheduleIn(0.1, function()
         local ReaderUI = require("apps/reader/readerui")
         ReaderUI:showReader(html_path)
+        UIManager:scheduleIn(0.3, function()
+            UIManager:show(Notification:new{
+                text = _("Tap top edge to exit, or hold top-left → KO Reeder"),
+                timeout = 3,
+            })
+        end)
     end)
 end
 
