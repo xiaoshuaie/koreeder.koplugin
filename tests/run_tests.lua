@@ -541,6 +541,20 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     SettingsUI.showServerDialog(function() end)
 end)
 
+test("main: onCloseDocument auto-reopens KO Reeder for ./koreeder/articles/ paths", function()
+    local KOReeder = require("main")
+    local reopened = false
+    local plugin = KOReeder:new{
+        ui = {
+            menu = { registerToMainMenu = function() end },
+            document = { file = "./koreeder/articles/article_379.html" },
+        },
+    }
+    plugin.onOpenKOReeder = function() reopened = true end
+    plugin:onCloseDocument()
+    assertEq(reopened, true, "auto-reopened KO Reeder for relative ./koreeder/articles/ path")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

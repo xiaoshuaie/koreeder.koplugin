@@ -365,7 +365,7 @@ function ArticleReader:_updatePageSubtitle()
         sub = string.format("%s · p.%d/%d", sub, hb.page_number or 1, hb.page_count)
     end
     if self.title_bar.setSubTitle then
-        self.title_bar:setSubTitle(sub, true)
+        self.title_bar:setSubTitle(sub)
     end
 end
 
