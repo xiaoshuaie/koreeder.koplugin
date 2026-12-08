@@ -29,6 +29,16 @@ function KOReeder:onOpenKOReeder()
     UIManager:show(ReederHome:new{})
 end
 
+function KOReeder:onCloseDocument()
+    local doc = self.ui and self.ui.document
+    local file = doc and doc.file
+    if file and file:find("/koreeder/articles/article_", 1, true) then
+        UIManager:scheduleIn(0.15, function()
+            self:onOpenKOReeder()
+        end)
+    end
+end
+
 function KOReeder:addToMainMenu(menu_items)
     menu_items.koreeder = {
         text = _("KO Reeder"),
