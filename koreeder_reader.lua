@@ -57,7 +57,7 @@ local function escapeHtml(s)
 end
 
 local function buildHtml(entry, cfg)
-    local body = entry.content or ""
+    local body = Store.getEntryContent(entry)
     if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
@@ -601,7 +601,7 @@ function ArticleReader:openInNativeReader()
     lfs.mkdir(articles_dir)
     pcall(pruneExportedArticles, articles_dir, 30)
 
-    local body = entry.content or ""
+    local body = Store.getEntryContent(entry)
     if not self.cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")

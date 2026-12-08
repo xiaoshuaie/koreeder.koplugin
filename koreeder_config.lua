@@ -17,7 +17,8 @@ Config.DEFAULTS = {
     username          = "",
     password          = "",
     api_token         = "",
-    sync_limit           = 100,
+    sync_days            = 14,   -- 0 = All unread (up to max_sync_entries)
+    max_sync_entries     = 1000, -- safety cap for e-ink RAM/time
     show_images          = true,
     cache_images_on_sync = true,
     image_cache_entries  = 10,

@@ -111,7 +111,7 @@ local function fetchBytes(url, cfg, active_base_url, depth)
     if depth > MAX_REDIRECTS then return nil end
 
     local headers = {
-        ["User-Agent"] = "KO-Reeder/0.4.0 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.5.0 (KOReader)",
         ["Accept"] = "image/*,*/*;q=0.8",
     }
     if shouldSendMinifluxAuth(url, cfg, active_base_url) then
@@ -261,7 +261,7 @@ function ImgCache.prepareHtml(html, cfg, opts)
 end
 
 -- Prefetch images for the newest unread entries during sync.
-function ImgCache.prefetchEntries(entries, cfg, active_base_url)
+function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn)
     if not cfg or not cfg.show_images or not cfg.cache_images_on_sync then
         return 0
     end
@@ -272,17 +272,20 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url)
 
     for _, e in ipairs(entries or {}) do
         if seen_entries >= max_entries then break end
-        if e.status ~= "read" and e.content and e.content:find("<img", 1, true) then
-            seen_entries = seen_entries + 1
-            local per_entry = 0
-            for tag in e.content:gmatch("<img%s+[^>]+>") do
-                if per_entry >= max_per_entry then break end
-                local src = extractImgSrc(tag)
-                if src and not src:match("^data:") then
-                    local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
-                    if fn then
-                        per_entry = per_entry + 1
-                        cached_count = cached_count + 1
+        if e.status ~= "read" then
+            local content = (get_body_fn and get_body_fn(e)) or e.content
+            if content and content:find("<img", 1, true) then
+                seen_entries = seen_entries + 1
+                local per_entry = 0
+                for tag in content:gmatch("<img%s+[^>]+>") do
+                    if per_entry >= max_per_entry then break end
+                    local src = extractImgSrc(tag)
+                    if src and not src:match("^data:") then
+                        local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
+                        if fn then
+                            per_entry = per_entry + 1
+                            cached_count = cached_count + 1
+                        end
                     end
                 end
             end

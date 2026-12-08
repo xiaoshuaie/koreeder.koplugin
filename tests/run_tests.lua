@@ -368,8 +368,9 @@ test("store: split cache_entries vs cache_state preserves read/star overrides", 
     assertEq(Store.countPending(reloaded), 1, "pending count after star cancel")
 end)
 
-test("store: sync flushes pending mutations and merges unread + starred", function()
+test("store: time-window sync, index/body split, lazy read, and orphan pruning", function()
     local flushed_read = nil
+    local captured_opts = nil
     local progress_stages = {}
     local mock_api = {
         last_active_url = "http://example.local:8080",
@@ -378,17 +379,18 @@ test("store: sync flushes pending mutations and merges unread + starred", functi
             return {}, nil
         end,
         toggleBookmark = function() return {}, nil end,
-        fetchUnreadEntries = function()
+        fetchUnreadEntries = function(_, opts)
+            captured_opts = opts
             return {
                 entries = {
-                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = false, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi</p>" },
+                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = false, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi Lazy Body</p>" },
                 },
             }, nil
         end,
         fetchStarredEntries = function()
             return {
                 entries = {
-                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = true, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi</p>" },
+                    { id = 201, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "U1", status = "unread", starred = true, published_at = "2026-12-08T10:00:00Z", content = "<p>Hi Lazy Body</p>" },
                     { id = 202, feed_id = 2, feed = { title = "F2", category = { id = 20, title = "News" } }, title = "S2", status = "read", starred = true, published_at = "2026-12-07T10:00:00Z", content = "<p>Starred</p>" },
                 },
             }, nil
@@ -403,13 +405,18 @@ test("store: sync flushes pending mutations and merges unread + starred", functi
 
     local state = Store.load()
     local cfg = Config.load()
+    assertEq(cfg.sync_days, 14, "default sync_days is 14")
     local ok, err = Store.sync(state, mock_api, cfg, function(stage)
         table.insert(progress_stages, stage)
     end)
     assertTrue(ok, "sync ok: " .. tostring(err))
+    assertTrue(captured_opts ~= nil and captured_opts.published_after > 0, "published_after passed for 14-day window")
     assertTrue(flushed_read ~= nil and flushed_read[1] == 101, "flushed pending read 101")
     assertEq(#state.entries, 2, "merged entries deduped")
     assertEq(state.entries[1].starred, true, "entry 201 merged starred=true")
+    assertEq(state.entries[1].content, nil, "index entry does NOT embed HTML content")
+    assertEq(Store.getEntryContent(state.entries[1]), "<p>Hi Lazy Body</p>", "lazy body read from bodies/201.html")
+    assertEq(Store.getEntryContent({ id = 101 }), "", "orphan body 101 pruned after sync")
     assertEq(Store.countPending(state), 0, "pending cleared after sync")
     assertEq(progress_stages[1], "Caching images…", "on_progress invoked")
 end)

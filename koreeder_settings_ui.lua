@@ -103,6 +103,22 @@ function SettingsUI.showMenu(on_changed)
         SettingsUI.showMenu(on_changed)
     end
 
+    local SYNC_WINDOWS = { 7, 14, 30, 90, 0 }
+    local function formatSyncWindow(days)
+        days = tonumber(days) or 14
+        if days <= 0 then return _("All") end
+        return string.format(_("%d days"), days)
+    end
+    local function nextSyncWindow(cur)
+        cur = tonumber(cur) or 14
+        for i, v in ipairs(SYNC_WINDOWS) do
+            if v == cur then
+                return SYNC_WINDOWS[(i % #SYNC_WINDOWS) + 1]
+            end
+        end
+        return 14
+    end
+
     dialog = ButtonDialog:new{
         title = _("KO Reeder Settings"),
         buttons = {
@@ -161,22 +177,10 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
-                    text = string.format(_("Sync Limit: %d"), cfg.sync_limit),
+                    text = _("Sync Window: ") .. formatSyncWindow(cfg.sync_days),
                     callback = function()
-                        UIManager:close(dialog)
-                        local spin = SpinWidget:new{
-                            title_text = _("Max Unread Entries to Sync"),
-                            value = cfg.sync_limit,
-                            value_min = 20,
-                            value_max = 300,
-                            value_step = 20,
-                            ok_text = _("Save"),
-                            callback = function(s)
-                                Config.set("sync_limit", s.value)
-                                if on_changed then on_changed() end
-                            end,
-                        }
-                        UIManager:show(spin)
+                        Config.set("sync_days", nextSyncWindow(cfg.sync_days))
+                        reopen()
                     end,
                 },
                 {

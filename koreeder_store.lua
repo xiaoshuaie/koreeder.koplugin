@@ -1,30 +1,81 @@
 -- KO Reeder: Offline Cache & Pending Sync Action Queue
--- Keeps articles readable offline and queues read/unread/star mutations
--- until the next online sync with Miniflux.
+-- Reeder-style time-window sync (7/14/30/90 days or All) with 3-tier storage:
+--   1. cache_index.lua  : compact article metadata + feeds (fast startup even for 1000+ entries)
+--   2. bodies/<id>.html : lazy-loaded article HTML bodies on disk
+--   3. cache_state.lua  : < 2 KB read/star overrides + pending offline sync queue
 
 local LuaSettings = require("luasettings")
+local lfs         = require("libs/libkoreader-lfs")
 local Config      = require("koreeder_config")
 local ImgCache    = require("koreeder_imgcache")
 
 local Store = {}
 
-local function getEntriesPath()
-    return Config.getBaseDir() .. "/cache_entries.lua"
+local function getIndexPath()
+    return Config.getBaseDir() .. "/cache_index.lua"
 end
 
 local function getStatePath()
     return Config.getBaseDir() .. "/cache_state.lua"
 end
 
+local function getBodiesDir()
+    local dir = Config.getBaseDir() .. "/bodies"
+    lfs.mkdir(dir)
+    return dir
+end
+
+local function getBodyPath(entry_id)
+    return string.format("%s/%s.html", getBodiesDir(), tostring(entry_id))
+end
+
+function Store.saveBody(entry_id, html)
+    if not entry_id then return end
+    html = html or ""
+    local path = getBodyPath(entry_id)
+    local attr = lfs.attributes(path)
+    if attr and attr.mode == "file" and attr.size == #html then
+        return
+    end
+    local f = io.open(path, "wb")
+    if f then
+        f:write(html)
+        f:close()
+    end
+end
+
+function Store.getEntryContent(entry)
+    if not entry then return "" end
+    if entry.content and entry.content ~= "" then
+        return entry.content
+    end
+    if not entry.id then return "" end
+    local f = io.open(getBodyPath(entry.id), "rb")
+    if not f then return "" end
+    local data = f:read("*a") or ""
+    f:close()
+    return data
+end
+
+local function pruneOrphanBodies(valid_ids)
+    local dir = getBodiesDir()
+    for name in lfs.dir(dir) do
+        local id_str = name:match("^(%d+)%.html$")
+        if id_str and not valid_ids[id_str] then
+            os.remove(dir .. "/" .. name)
+        end
+    end
+end
+
 function Store.load()
-    local e_store = LuaSettings:open(getEntriesPath())
+    local i_store = LuaSettings:open(getIndexPath())
     local s_store = LuaSettings:open(getStatePath())
 
-    local entries          = e_store:readSetting("entries") or {}
+    local entries          = i_store:readSetting("entries") or {}
     local status_overrides = s_store:readSetting("status_overrides") or {}
     local star_overrides   = s_store:readSetting("star_overrides") or {}
 
-    -- Apply lightweight local read/star overrides on top of cached entries
+    -- Apply lightweight local read/star overrides on top of cached index
     for _, e in ipairs(entries) do
         local key = tostring(e.id)
         if status_overrides[key] ~= nil then
@@ -37,8 +88,8 @@ function Store.load()
 
     return {
         entries          = entries,
-        feeds            = e_store:readSetting("feeds") or {},
-        last_sync        = e_store:readSetting("last_sync") or 0,
+        feeds            = i_store:readSetting("feeds") or {},
+        last_sync        = i_store:readSetting("last_sync") or 0,
         pending_read     = s_store:readSetting("pending_read") or {},
         pending_unread   = s_store:readSetting("pending_unread") or {},
         pending_star     = s_store:readSetting("pending_star") or {},
@@ -58,13 +109,13 @@ function Store.saveState(state)
     s_store:flush()
 end
 
--- Heavy save for full article HTML and feeds (only on sync / full-text fetch)
+-- Compact index save (metadata only, no HTML bodies)
 function Store.saveEntries(state)
-    local e_store = LuaSettings:open(getEntriesPath())
-    e_store:saveSetting("entries", state.entries or {})
-    e_store:saveSetting("feeds", state.feeds or {})
-    e_store:saveSetting("last_sync", state.last_sync or 0)
-    e_store:flush()
+    local i_store = LuaSettings:open(getIndexPath())
+    i_store:saveSetting("entries", state.entries or {})
+    i_store:saveSetting("feeds", state.feeds or {})
+    i_store:saveSetting("last_sync", state.last_sync or 0)
+    i_store:flush()
 end
 
 function Store.save(state)
@@ -112,12 +163,16 @@ function Store.makeExcerpt(html, max_bytes)
     return s
 end
 
--- Normalize a Miniflux entry into a compact local table.
+-- Normalize a Miniflux entry into a compact index record (body stored separately).
 function Store.normalizeEntry(raw)
     local cat = raw.feed and raw.feed.category
     local content = raw.content or ""
+    local id = tonumber(raw.id)
+    if id and content ~= "" then
+        Store.saveBody(id, content)
+    end
     return {
-        id             = tonumber(raw.id),
+        id             = id,
         feed_id        = tonumber(raw.feed_id),
         feed_title     = (raw.feed and raw.feed.title) or "Unknown Feed",
         category_id    = cat and tonumber(cat.id) or 0,
@@ -130,7 +185,6 @@ function Store.normalizeEntry(raw)
         status         = raw.status or "unread",
         starred        = raw.starred == true,
         reading_time   = tonumber(raw.reading_time) or 0,
-        content        = content,
     }
 end
 
@@ -178,10 +232,12 @@ function Store.toggleEntryStar(state, entry_id)
 end
 
 function Store.updateEntryContent(state, entry_id, html)
+    if html and html ~= "" then
+        Store.saveBody(entry_id, html)
+    end
     for _, e in ipairs(state.entries) do
         if e.id == entry_id then
-            e.content = html or e.content
-            e.excerpt = Store.makeExcerpt(e.content, 180)
+            e.excerpt = Store.makeExcerpt(html or "", 180)
             break
         end
     end
@@ -230,37 +286,72 @@ function Store.countPending(state)
     return n
 end
 
--- Perform a full sync: push pending read/star -> pull unread + starred + feeds.
+-- Perform a full time-windowed paginated sync:
+-- push pending read/star -> pull unread (within sync_days, paginated) + starred + feeds.
 function Store.sync(state, api, cfg, on_progress)
     local ok, err = Store.flushPending(state, api, cfg)
     if not ok then
         return false, err
     end
 
-    local unread_res, uerr = api.fetchUnreadEntries(cfg, cfg.sync_limit)
-    if not unread_res then
-        return false, uerr
-    end
-
-    local starred_res, _ = api.fetchStarredEntries(cfg, 50)
-    local feeds_res, _   = api.fetchFeeds(cfg)
+    local sync_days = tonumber(cfg.sync_days)
+    if sync_days == nil then sync_days = 14 end
+    local published_after = (sync_days > 0) and (os.time() - sync_days * 86400) or 0
+    local max_entries = tonumber(cfg.max_sync_entries) or 1000
+    local batch_size = 200
 
     local by_id = {}
     local merged = {}
+    local valid_ids = {}
+    local offset = 0
 
-    for _, raw in ipairs(unread_res.entries or {}) do
-        local norm = Store.normalizeEntry(raw)
-        by_id[norm.id] = norm
-        table.insert(merged, norm)
+    while #merged < max_entries do
+        local fetch_limit = math.min(batch_size, max_entries - #merged)
+        local unread_res, uerr = api.fetchUnreadEntries(cfg, {
+            limit = fetch_limit,
+            offset = offset,
+            published_after = published_after,
+        })
+        if not unread_res then
+            if offset == 0 then
+                return false, uerr
+            end
+            break
+        end
+
+        local batch = unread_res.entries or {}
+        for _, raw in ipairs(batch) do
+            local norm = Store.normalizeEntry(raw)
+            if norm.id and not by_id[norm.id] then
+                by_id[norm.id] = norm
+                valid_ids[tostring(norm.id)] = true
+                table.insert(merged, norm)
+            end
+        end
+
+        if #batch < fetch_limit then
+            break
+        end
+        offset = offset + #batch
+        if on_progress then
+            pcall(on_progress, string.format("Syncing… (%d articles)", #merged))
+        end
     end
+
+    local starred_res, _ = api.fetchStarredEntries(cfg, 200)
+    local feeds_res, _   = api.fetchFeeds(cfg)
+
     if starred_res and starred_res.entries then
         for _, raw in ipairs(starred_res.entries) do
             local norm = Store.normalizeEntry(raw)
-            if not by_id[norm.id] then
-                by_id[norm.id] = norm
-                table.insert(merged, norm)
-            else
-                by_id[norm.id].starred = true
+            if norm.id then
+                valid_ids[tostring(norm.id)] = true
+                if not by_id[norm.id] then
+                    by_id[norm.id] = norm
+                    table.insert(merged, norm)
+                else
+                    by_id[norm.id].starred = true
+                end
             end
         end
     end
@@ -283,18 +374,19 @@ function Store.sync(state, api, cfg, on_progress)
         table.sort(feeds, function(a, b) return a.title < b.title end)
         state.feeds = feeds
     end
+
     state.last_sync = os.time()
     state.status_overrides = {}
     state.star_overrides = {}
     Store.save(state)
 
-    -- Prune old cached images and prefetch images for newest unread entries
+    pcall(pruneOrphanBodies, valid_ids)
     pcall(ImgCache.prune, 7, cfg.image_cache_max_mb)
     if cfg.show_images and cfg.cache_images_on_sync then
         if on_progress then
             pcall(on_progress, "Caching images…")
         end
-        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url)
+        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent)
     end
 
     return true, nil

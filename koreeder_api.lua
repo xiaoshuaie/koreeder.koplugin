@@ -22,7 +22,7 @@ end
 local function buildAuthHeaders(cfg)
     local headers = {
         ["Accept"] = "application/json",
-        ["User-Agent"] = "KO-Reeder/0.4.0 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.5.0 (KOReader)",
     }
     if cfg.api_token and cfg.api_token ~= "" then
         headers["X-Auth-Token"] = cfg.api_token
@@ -120,14 +120,22 @@ function API.fetchFeeds(cfg)
     return request(cfg, "GET", "/v1/feeds")
 end
 
-function API.fetchUnreadEntries(cfg, limit)
-    limit = tonumber(limit) or cfg.sync_limit or 100
-    local path = string.format("/v1/entries?status=unread&order=published_at&direction=desc&limit=%d", limit)
+function API.fetchUnreadEntries(cfg, opts)
+    opts = opts or {}
+    local limit = tonumber(opts.limit) or 200
+    local offset = tonumber(opts.offset) or 0
+    local path = string.format(
+        "/v1/entries?status=unread&order=published_at&direction=desc&limit=%d&offset=%d",
+        limit, offset
+    )
+    if opts.published_after and tonumber(opts.published_after) and tonumber(opts.published_after) > 0 then
+        path = path .. string.format("&published_after=%d", math.floor(tonumber(opts.published_after)))
+    end
     return request(cfg, "GET", path)
 end
 
 function API.fetchStarredEntries(cfg, limit)
-    limit = tonumber(limit) or 50
+    limit = tonumber(limit) or 200
     local path = string.format("/v1/entries?starred=true&order=published_at&direction=desc&limit=%d", limit)
     return request(cfg, "GET", path)
 end
