@@ -422,6 +422,7 @@ function ReederHome:openList(mode, opts)
         filter_category_title = opts.category_title,
         filter_feed_id        = opts.feed_id,
         filter_feed_title     = opts.feed_title,
+        page                  = opts.page or 1,
         state                 = self.state,
         on_update = function()
             self:_refreshView()
@@ -429,6 +430,10 @@ function ReederHome:openList(mode, opts)
         on_close_all = function()
             UIManager:close(list_view)
             UIManager:close(self)
+        end,
+        on_back_home = function()
+            UIManager:close(list_view)
+            self:_refreshView()
         end,
     }
     UIManager:show(list_view)

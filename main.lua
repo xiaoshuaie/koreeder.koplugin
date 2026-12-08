@@ -25,8 +25,20 @@ function KOReeder:onDispatcherRegisterActions()
 end
 
 function KOReeder:onOpenKOReeder()
+    local Config = require("koreeder_config")
     local ReederHome = require("koreeder_home")
-    UIManager:show(ReederHome:new{})
+    local home = ReederHome:new{}
+    UIManager:show(home)
+    local resume = Config._resume_view
+    if resume then
+        Config._resume_view = nil
+        home:openList(resume.mode, {
+            category_title = resume.category_title,
+            feed_id        = resume.feed_id,
+            feed_title     = resume.feed_title,
+            page           = resume.page,
+        })
+    end
 end
 
 function KOReeder:onCloseDocument()

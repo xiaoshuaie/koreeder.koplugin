@@ -34,7 +34,9 @@ local ArticleReader = InputContainer:extend{
     entries      = nil,
     index        = 1,
     state        = nil,
+    resume_view  = nil,
     on_update    = nil,
+    on_back_home = nil,
     on_close_all = nil,
 }
 
@@ -236,7 +238,7 @@ function ArticleReader:_buildLayout(restore_ratio)
             self:showArticleMenu()
         end,
         close_callback = function()
-            UIManager:close(self)
+            self:onClose()
         end,
     }
     self.title_bar = title_bar
@@ -436,6 +438,18 @@ function ArticleReader:_currentScrollRatio()
     return 0
 end
 
+-- Silently push queued read/star mutations if Wi-Fi is ALREADY online
+-- (never wakes Wi-Fi when offline, keeps iPhone Reeder & Miniflux in sync immediately).
+function ArticleReader:_flushIfOnline()
+    if not self.state or Store.countPending(self.state) == 0 then return end
+    if not NetworkMgr:isOnline() then return end
+    if not Config.isConfigured(self.cfg) then return end
+    local ok = pcall(Store.flushPending, self.state, API, self.cfg)
+    if ok and self.on_update then
+        self.on_update()
+    end
+end
+
 function ArticleReader:toggleStar()
     local entry = self:_currentEntry()
     if not entry then return end
@@ -450,8 +464,16 @@ function ArticleReader:toggleStar()
         self:_buildLayout(ratio)
         UIManager:setDirty(self, "ui")
     end
+    local synced = false
+    if NetworkMgr:isOnline() and Config.isConfigured(self.cfg) then
+        local ok, flush_ok = pcall(Store.flushPending, self.state, API, self.cfg)
+        synced = ok and flush_ok
+        if synced and self.on_update then self.on_update() end
+    end
     UIManager:show(Notification:new{
-        text = starred and _("Starred (will sync)") or _("Unstarred (will sync)"),
+        text = starred
+            and (synced and _("Starred (synced)") or _("Starred (will sync)"))
+            or  (synced and _("Unstarred (synced)") or _("Unstarred (will sync)")),
     })
 end
 
@@ -460,6 +482,7 @@ function ArticleReader:toggleRead()
     if not entry then return end
     local next_status = (entry.status == "read") and "unread" or "read"
     Store.setEntryStatus(self.state, entry.id, next_status)
+    self:_flushIfOnline()
     if self.on_update then self.on_update() end
     UIManager:show(Notification:new{
         text = (next_status == "read") and _("Marked read") or _("Marked unread"),
@@ -497,6 +520,18 @@ function ArticleReader:showArticleMenu()
         title = entry.feed_title or _("Article"),
         buttons = {
             {
+                {
+                    text = _("Back to Folders"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:_flushIfOnline()
+                        if self.on_back_home then
+                            self.on_back_home()
+                        else
+                            UIManager:close(self)
+                        end
+                    end,
+                },
                 {
                     text = _("Open in KOReader Reader"),
                     callback = function()
@@ -724,6 +759,9 @@ function ArticleReader:openInNativeReader()
     f:write(html)
     f:close()
 
+    -- Save current folder/page so returning from native Reader restores exact context
+    Config._resume_view = self.resume_view
+    self:_flushIfOnline()
     -- Guard against main.lua onCloseDocument() firing while replacing an older article in ReaderUI
     Config._switching_native = true
 
@@ -753,6 +791,7 @@ function ArticleReader:openInNativeReader()
 end
 
 function ArticleReader:onClose()
+    self:_flushIfOnline()
     UIManager:close(self)
     return true
 end

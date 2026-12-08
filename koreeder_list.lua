@@ -169,6 +169,7 @@ local FeedList = InputContainer:extend{
     state                 = nil,      -- optional shared state from Home
     on_update             = nil,      -- callback when read/star/sync mutates state
     on_close_all          = nil,      -- callback to dismiss all KO Reeder overlays
+    on_back_home          = nil,      -- callback to jump directly back to Home
     page                  = 1,
 }
 
@@ -394,9 +395,24 @@ function FeedList:openArticle(filtered_list, idx)
         entries = filtered_list,
         index = idx,
         state = self.state,
+        resume_view = {
+            mode           = self.filter_mode,
+            category_title = self.filter_category_title,
+            feed_id        = self.filter_feed_id,
+            feed_title     = self.filter_feed_title,
+            page           = self.page,
+        },
         on_update = function()
             self:_refreshView()
             self:_notifyParent()
+        end,
+        on_back_home = function()
+            UIManager:close(reader)
+            if self.on_back_home then
+                self.on_back_home()
+            else
+                UIManager:close(self)
+            end
         end,
         on_close_all = function()
             UIManager:close(reader)

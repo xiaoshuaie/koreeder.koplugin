@@ -50,6 +50,8 @@ local function rawRequest(base_url, method, path, cfg, body_tbl)
         req_body = json.encode(body_tbl)
         headers["Content-Type"] = "application/json"
         headers["Content-Length"] = tostring(#req_body)
+    elseif method == "PUT" or method == "POST" then
+        headers["Content-Length"] = "0"
     end
 
     local resp_chunks = {}
