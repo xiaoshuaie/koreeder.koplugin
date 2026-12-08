@@ -167,6 +167,7 @@ local FeedList = InputContainer:extend{
     filter_feed_title     = nil,
     state                 = nil,      -- optional shared state from Home
     on_update             = nil,      -- callback when read/star/sync mutates state
+    on_close_all          = nil,      -- callback to dismiss all KO Reeder overlays
     page                  = 1,
 }
 
@@ -382,13 +383,22 @@ function FeedList:_refreshView()
 end
 
 function FeedList:openArticle(filtered_list, idx)
-    local reader = ArticleReader:new{
+    local reader
+    reader = ArticleReader:new{
         entries = filtered_list,
         index = idx,
         state = self.state,
         on_update = function()
             self:_refreshView()
             self:_notifyParent()
+        end,
+        on_close_all = function()
+            UIManager:close(reader)
+            if self.on_close_all then
+                self.on_close_all()
+            else
+                UIManager:close(self)
+            end
         end,
     }
     UIManager:show(reader)

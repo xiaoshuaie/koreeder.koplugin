@@ -217,6 +217,15 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
+                    text = _("Hide Empty Folders: ") .. (cfg.hide_empty_folders and _("On") or _("Off")),
+                    callback = function()
+                        Config.set("hide_empty_folders", not cfg.hide_empty_folders)
+                        reopen()
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Close"),
                     callback = function()
                         UIManager:close(dialog)

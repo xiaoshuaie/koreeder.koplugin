@@ -23,8 +23,11 @@ Config.DEFAULTS = {
     image_cache_entries  = 10,
     image_cache_max_mb   = 40,
     show_excerpt         = true,
+    hide_empty_folders   = true,
     mark_read_on_open    = true,
     reader_font_size     = 22,
+    reader_line_height   = 1.55,
+    reader_font_family   = "default",
     list_font_size       = 18,
     items_per_page       = 6,
 }

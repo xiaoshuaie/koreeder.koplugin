@@ -4,6 +4,7 @@
 
 local Blitbuffer       = require("ffi/blitbuffer")
 local Button           = require("ui/widget/button")
+local ButtonDialog     = require("ui/widget/buttondialog")
 local Device           = require("device")
 local Font             = require("ui/font")
 local FrameContainer   = require("ui/widget/container/framecontainer")
@@ -21,6 +22,7 @@ local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local TitleBar         = require("ui/widget/titlebar")
 local UIManager        = require("ui/uimanager")
 local VerticalGroup    = require("ui/widget/verticalgroup")
+local lfs              = require("libs/libkoreader-lfs")
 local _                = require("gettext")
 
 local Config   = require("koreeder_config")
@@ -29,10 +31,11 @@ local Store    = require("koreeder_store")
 local ImgCache = require("koreeder_imgcache")
 
 local ArticleReader = InputContainer:extend{
-    entries = nil,
-    index   = 1,
-    state   = nil,
-    on_update = nil,
+    entries      = nil,
+    index        = 1,
+    state        = nil,
+    on_update    = nil,
+    on_close_all = nil,
 }
 
 local function formatDate(iso)
@@ -92,13 +95,30 @@ local function buildHtml(entry, cfg)
     })
 end
 
+local FONT_PRESETS = {
+    { id = "default", label = "Default",          css = "serif" },
+    { id = "wenkai",  label = "LXGW WenKai",      css = '"LXGW WenKai", "LXGW WenKai Medium", serif' },
+    { id = "serifcn", label = "Source Han Serif", css = '"Source Han Serif CN", "Noto Serif CJK SC", serif' },
+    { id = "sans",    label = "Sans",             css = "sans-serif" },
+}
+
+local function getFontCss(font_id)
+    for _, p in ipairs(FONT_PRESETS) do
+        if p.id == font_id then return p.css end
+    end
+    return "serif"
+end
+
 local function buildCss(cfg)
     local fs = tonumber(cfg.reader_font_size) or 22
+    local lh = tonumber(cfg.reader_line_height) or 1.55
+    local ff = getFontCss(cfg.reader_font_family)
     return string.format([[
         @page { margin: 0; }
         body {
+            font-family: %s;
             font-size: %dpx;
-            line-height: 1.55;
+            line-height: %.2f;
             margin: 0;
             padding: 0 8px 16px 8px;
             color: #000;
@@ -142,7 +162,7 @@ local function buildCss(cfg)
             color: #000;
             text-decoration: underline;
         }
-    ]], fs)
+    ]], ff, fs, lh)
 end
 
 function ArticleReader:init()
@@ -205,6 +225,10 @@ function ArticleReader:_buildLayout()
         title = entry.feed_title or _("Article"),
         subtitle = string.format("%d / %d", self.index, #self.entries),
         title_shrink_font_to_fit = true,
+        left_icon = "appbar.menu",
+        left_icon_tap_callback = function()
+            self:showArticleMenu()
+        end,
         close_callback = function()
             UIManager:close(self)
         end,
@@ -226,28 +250,22 @@ function ArticleReader:_buildLayout()
             callback = function() self:toggleStar() end,
         },
         Button:new{
-            text = (entry.status == "read") and _("Unread") or _("Read"),
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:toggleRead() end,
-        },
-        Button:new{
             text = _("Full"),
             width = btn_w,
             bordersize = 0,
             callback = function() self:fetchFullText() end,
         },
         Button:new{
-            text = "QR",
+            text = "Aa",
             width = btn_w,
             bordersize = 0,
-            enabled = entry.url ~= nil and entry.url ~= "",
-            callback = function()
-                UIManager:show(QRMessage:new{
-                    text = entry.url,
-                    width = math.floor(w * 0.75),
-                })
-            end,
+            callback = function() self:showTypographyDialog() end,
+        },
+        Button:new{
+            text = _("Reader"),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:openInNativeReader() end,
         },
         Button:new{
             text = _("Next") .. " ›",
@@ -399,6 +417,253 @@ function ArticleReader:fetchFullText()
                 timeout = 3,
             })
         end
+    end)
+end
+
+function ArticleReader:showArticleMenu()
+    local entry = self:_currentEntry()
+    if not entry then return end
+    local w = Screen:getWidth()
+    local dialog
+    dialog = ButtonDialog:new{
+        title = entry.feed_title or _("Article"),
+        buttons = {
+            {
+                {
+                    text = _("Open in KOReader Reader"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:openInNativeReader()
+                    end,
+                },
+            },
+            {
+                {
+                    text = (entry.status == "read") and _("Mark as Unread") or _("Mark as Read"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:toggleRead()
+                    end,
+                },
+                {
+                    text = entry.starred and _("Unstar") or _("Star"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:toggleStar()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Typography (Aa)"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showTypographyDialog()
+                    end,
+                },
+                {
+                    text = _("QR Link"),
+                    enabled = entry.url ~= nil and entry.url ~= "",
+                    callback = function()
+                        UIManager:close(dialog)
+                        UIManager:show(QRMessage:new{
+                            text = entry.url,
+                            width = math.floor(w * 0.75),
+                        })
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function ArticleReader:showTypographyDialog()
+    local cfg = Config.load()
+    self.cfg = cfg
+    local fs = tonumber(cfg.reader_font_size) or 22
+    local lh = tonumber(cfg.reader_line_height) or 1.55
+    local ff = cfg.reader_font_family or "default"
+
+    local dialog
+    local function applyAndReopen()
+        UIManager:close(dialog)
+        self.cfg = Config.load()
+        self:_buildLayout()
+        UIManager:setDirty(self, "ui")
+        self:showTypographyDialog()
+    end
+
+    local font_row = {}
+    for _, preset in ipairs(FONT_PRESETS) do
+        local label = (preset.id == ff) and ("[" .. preset.label .. "]") or preset.label
+        table.insert(font_row, {
+            text = label,
+            callback = function()
+                Config.set("reader_font_family", preset.id)
+                applyAndReopen()
+            end,
+        })
+    end
+
+    dialog = ButtonDialog:new{
+        title = _("Typography"),
+        buttons = {
+            {
+                {
+                    text = "A-",
+                    enabled = fs > 14,
+                    callback = function()
+                        Config.set("reader_font_size", math.max(14, fs - 2))
+                        applyAndReopen()
+                    end,
+                },
+                {
+                    text = string.format(_("Size: %d"), fs),
+                    enabled = false,
+                },
+                {
+                    text = "A+",
+                    enabled = fs < 36,
+                    callback = function()
+                        Config.set("reader_font_size", math.min(36, fs + 2))
+                        applyAndReopen()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Tighter"),
+                    enabled = lh > 1.25,
+                    callback = function()
+                        local next_lh = math.max(1.25, math.floor((lh - 0.1) * 100 + 0.5) / 100)
+                        Config.set("reader_line_height", next_lh)
+                        applyAndReopen()
+                    end,
+                },
+                {
+                    text = string.format(_("Line: %.2f"), lh),
+                    enabled = false,
+                },
+                {
+                    text = _("Wider"),
+                    enabled = lh < 2.05,
+                    callback = function()
+                        local next_lh = math.min(2.05, math.floor((lh + 0.1) * 100 + 0.5) / 100)
+                        Config.set("reader_line_height", next_lh)
+                        applyAndReopen()
+                    end,
+                },
+            },
+            { font_row[1], font_row[2] },
+            { font_row[3], font_row[4] },
+            {
+                {
+                    text = _("Done"),
+                    callback = function()
+                        UIManager:close(dialog)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+local function pruneExportedArticles(dir, keep_max)
+    keep_max = keep_max or 30
+    local files = {}
+    for name in lfs.dir(dir) do
+        if name:match("%.html$") then
+            local path = dir .. "/" .. name
+            local attr = lfs.attributes(path)
+            if attr and attr.mode == "file" then
+                table.insert(files, { path = path, mtime = attr.modification or 0 })
+            end
+        end
+    end
+    if #files <= keep_max then return end
+    table.sort(files, function(a, b) return a.mtime > b.mtime end)
+    for i = keep_max + 1, #files do
+        os.remove(files[i].path)
+    end
+end
+
+-- Export current article to a standalone UTF-8 HTML file and open in KOReader's
+-- native crengine ReaderUI (unlocks custom Chinese fonts, offline StarDict
+-- dictionaries, highlights, and Assistant AI).
+function ArticleReader:openInNativeReader()
+    local entry = self:_currentEntry()
+    if not entry then return end
+
+    local articles_dir = Config.getBaseDir() .. "/articles"
+    lfs.mkdir(articles_dir)
+    pcall(pruneExportedArticles, articles_dir, 30)
+
+    local body = entry.content or ""
+    if not self.cfg.show_images then
+        body = body:gsub("<img[^>]*>", "")
+        body = body:gsub("<picture.-</picture>", "")
+        body = body:gsub("<figure.-</figure>", "")
+    else
+        body = ImgCache.prepareHtml(body, self.cfg, {
+            allow_network = NetworkMgr:isOnline(),
+            max_images = 16,
+            active_base_url = API.last_active_url,
+        })
+        -- Resolve cached images relative to koreeder/articles/ -> koreeder/img_cache/
+        body = body:gsub('<img src="([^"]+)"', '<img src="../img_cache/%1"')
+    end
+
+    local meta_parts = {}
+    if entry.feed_title and entry.feed_title ~= "" then
+        table.insert(meta_parts, escapeHtml(entry.feed_title))
+    end
+    if entry.author and entry.author ~= "" then
+        table.insert(meta_parts, escapeHtml(entry.author))
+    end
+    local dt = formatDate(entry.published_at)
+    if dt ~= "" then table.insert(meta_parts, dt) end
+    if entry.reading_time and entry.reading_time > 0 then
+        table.insert(meta_parts, string.format("%d min", entry.reading_time))
+    end
+
+    local html = table.concat({
+        '<!DOCTYPE html><html><head><meta charset="utf-8"/>',
+        "<title>", escapeHtml(entry.title), "</title>",
+        "<style>",
+        "body { margin: 0; padding: 0; }",
+        "h1 { font-size: 1.35em; line-height: 1.3; margin: 0.4em 0; }",
+        ".meta { font-size: 0.8em; color: #555; margin-bottom: 0.8em; }",
+        "hr { border: 0; border-top: 1px solid #999; margin: 0.6em 0 1em 0; }",
+        "img { max-width: 100%; height: auto; display: block; margin: 0.6em auto; }",
+        "blockquote { margin: 0.6em 0; padding-left: 0.8em; border-left: 3px solid #666; }",
+        "</style></head><body>",
+        "<h1>", escapeHtml(entry.title), "</h1>",
+        '<div class="meta">', table.concat(meta_parts, " · "), "</div>",
+        "<hr/>",
+        body,
+        "</body></html>",
+    })
+
+    local html_path = string.format("%s/article_%s.html", articles_dir, tostring(entry.id or os.time()))
+    local f = io.open(html_path, "wb")
+    if not f then
+        UIManager:show(InfoMessage:new{ text = _("Failed to write temporary HTML file.") })
+        return
+    end
+    f:write(html)
+    f:close()
+
+    if self.on_close_all then
+        self.on_close_all()
+    else
+        UIManager:close(self)
+    end
+
+    UIManager:scheduleIn(0.1, function()
+        local ReaderUI = require("apps/reader/readerui")
+        ReaderUI:showReader(html_path)
     end)
 end
 

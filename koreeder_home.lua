@@ -192,17 +192,26 @@ function ReederHome:_computeStats()
     end
 
     local folders = {}
+    local non_empty = {}
     for cat, _ in pairs(cat_set) do
-        table.insert(folders, {
+        local item = {
             title = cat,
             unread = cat_unread[cat] or 0,
-        })
+        }
+        table.insert(folders, item)
+        if item.unread > 0 then
+            table.insert(non_empty, item)
+        end
     end
-    table.sort(folders, function(a, b)
+    local display_folders = folders
+    if self.cfg.hide_empty_folders and #non_empty > 0 then
+        display_folders = non_empty
+    end
+    table.sort(display_folders, function(a, b)
         return a.title:lower() < b.title:lower()
     end)
 
-    return unread_total, starred_total, all_total, folders
+    return unread_total, starred_total, all_total, display_folders
 end
 
 function ReederHome:_refreshView()
@@ -392,7 +401,8 @@ end
 
 function ReederHome:openList(mode, opts)
     opts = opts or {}
-    local list_view = FeedList:new{
+    local list_view
+    list_view = FeedList:new{
         filter_mode           = mode,
         filter_category_title = opts.category_title,
         filter_feed_id        = opts.feed_id,
@@ -400,6 +410,10 @@ function ReederHome:openList(mode, opts)
         state                 = self.state,
         on_update = function()
             self:_refreshView()
+        end,
+        on_close_all = function()
+            UIManager:close(list_view)
+            UIManager:close(self)
         end,
     }
     UIManager:show(list_view)
@@ -511,6 +525,17 @@ function ReederHome:showMainMenu()
                             self.cfg = new_cfg
                             self:syncNow()
                         end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Hide Empty Folders: ") .. (self.cfg.hide_empty_folders and _("On") or _("Off")),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self.cfg = Config.set("hide_empty_folders", not self.cfg.hide_empty_folders)
+                        self.page = 1
+                        self:_refreshView()
                     end,
                 },
             },

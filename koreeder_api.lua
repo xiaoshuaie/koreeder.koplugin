@@ -22,7 +22,7 @@ end
 local function buildAuthHeaders(cfg)
     local headers = {
         ["Accept"] = "application/json",
-        ["User-Agent"] = "KO-Reeder/0.3.1 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.4.0 (KOReader)",
     }
     if cfg.api_token and cfg.api_token ~= "" then
         headers["X-Auth-Token"] = cfg.api_token

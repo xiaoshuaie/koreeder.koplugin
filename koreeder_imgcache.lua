@@ -111,7 +111,7 @@ local function fetchBytes(url, cfg, active_base_url, depth)
     if depth > MAX_REDIRECTS then return nil end
 
     local headers = {
-        ["User-Agent"] = "KO-Reeder/0.3.1 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.4.0 (KOReader)",
         ["Accept"] = "image/*,*/*;q=0.8",
     }
     if shouldSendMinifluxAuth(url, cfg, active_base_url) then
