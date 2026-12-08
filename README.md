@@ -1,32 +1,64 @@
 # KO Reeder (`koreeder.koplugin`)
 
-A minimalist, Reeder-inspired **Miniflux** RSS client plugin for **KOReader** (Kindle / Kobo / Android / PocketBook).
+English | [简体中文](./README_ZH.md)
 
-## Why KO Reeder?
+A minimalist, Reeder-inspired **Miniflux** RSS client plugin for **KOReader** (Kindle, Kobo, Android, PocketBook).
 
-Fetching dozens of RSS feeds directly on an older e-ink device (like a Kindle Voyage) is slow and fragile. **KO Reeder** pairs a lightweight self-hosted **Miniflux** backend with a clean, text-first KOReader UI:
+Designed specifically for e-ink devices: let your self-hosted **Miniflux** server handle feed polling, full-text extraction, and image proxying while **KO Reeder** gives you a fast, clean, offline-first reading experience that stays in 2-way sync with **iOS Reeder** (via Miniflux's Google Reader API).
 
-- **1-Second Sync**: Pulls pre-fetched articles from Miniflux over a single JSON REST request.
-- **2-Way Sync with iOS Reeder**: Share one Miniflux server with Reeder (Google Reader API) — read/unread and starred states stay in sync across iPhone, iPad, Android, and Kindle.
-- **Offline-First + Pending Queue**: Read offline with Wi-Fi off; read/unread/star actions are queued locally and automatically flushed on the next sync.
-- **Smart Wi-Fi Handling**: Uses KOReader's `NetworkMgr:runWhenOnline` so slow e-ink Wi-Fi chips never race ahead and fail.
-- **Reeder-Style Folder Hierarchy**: Start from a clean Home screen with Smart Views (`Unread`, `Starred`, `All Cached`) and Miniflux Folders/Categories (with optional **Hide Empty Folders**); tap a folder to read, long-press to browse individual feeds or mark read.
-- **Minimalist E-Ink Article List**: Strict left-aligned titles (bold black = unread, muted gray = read), optional 1-line summary excerpt, and hardware page-turn button support (`RPgFwd`/`RPgBack`/`LPgFwd`/`LPgBack`).
-- **Quick Typography (`Aa`) & Native KOReader Reader**: Adjust font size, line height, and CJK font presets directly inside the article view, or tap **`Reader`** to export a clean standalone `.html` (with local cached images) and open it in KOReader's native crengine reader for full dictionary lookup, highlights, and AI plugins.
-- **Offline Image Cache + LRU Cleanup**: Automatically prefetches images for recent unread articles into local disk cache (`2 MB` per-image cap, magic-byte validation, 7-day / `40 MB` auto-pruning) and renders via `ScrollHtmlWidget`'s `html_resource_directory` so images work smoothly offline. Works seamlessly with Miniflux `MEDIA_PROXY_MODE=all`.
-- **On-Demand Full-Text**: Tap `Full` in the article reader to invoke Miniflux's server-side Readability extractor (`GET /v1/entries/:id/fetch-content`).
-- **Primary + Fallback URL**: Configure your own server on-device — automatically tries your primary URL first (e.g. `http://192.168.1.10:8080`) and falls back to a remote/Tailscale URL (e.g. `http://100.x.y.z:8080`).
+---
+
+## Features
+
+- **Reeder-Style Folder Hierarchy**: Start from a clean Home screen with Smart Views (**Unread**, **Starred**, **All**) and Miniflux Folders/Categories (with **Hide Empty Folders** enabled by default). Tap a folder to read; long-press to browse individual feeds or mark the folder read.
+- **Minimalist E-Ink List & `● / ○` Unread Filter**: Clean left-aligned titles (bold black = unread, muted gray = read), optional 1-line plain-text excerpt, and a 1-tap Reeder-style **`● / ○`** unread-only toggle in the bottom bar.
+- **Time-Window Sync & 3-Tier E-Ink Storage**: Sync by time window (**7 / 14 / 30 / 90 days / All**, paginated up to 1,000 entries) backed by:
+  - `cache_index.lua` — compact metadata index (fast startup even with 1,000 entries)
+  - `bodies/<id>.html` — lazy-loaded per-article HTML bodies with automatic orphan cleanup
+  - `cache_state.lua` — `< 2 KB` read/star overrides & offline pending sync queue for instant writes
+- **2-Way Sync (Online Instant Flush + Offline Queue)**:
+  - When Wi-Fi is already connected, starring or finishing an article silently pushes read/star state to Miniflux immediately (no need to tap Sync).
+  - When offline, actions queue locally without waking Wi-Fi and automatically flush on your next Sync.
+- **Primary + Fallback Server URL**: Configure a Home LAN primary URL (e.g. `http://192.168.1.10:8080`) plus an optional remote fallback (e.g. `https://miniflux.example.com` or Tailscale Funnel). Private LAN IPs fail fast (3s) when away from home, and the working URL sticks for subsequent requests.
+- **Seamless Paging & Hardware Keys**: Native support for hardware page-turn buttons (`RPgFwd`/`RPgBack`/`LPgFwd`/`LPgBack`, e.g. Kindle Voyage), screen tap, and swipe. Paging past the bottom of an article automatically advances to the next article and records read state locally.
+- **Live Typography (`Aa`) & Real Custom Fonts**: Adjust font size (`14–36`), line height (`1.25–2.05`), or pick any `.ttf`/`.otf`/`.ttc` font installed in `/koreader/fonts/` (staged via `@font-face` into `html_resource_directory` for MuPDF compatibility on FAT32 Kindle & Android) — without losing your current reading page.
+- **One-Tap Native KOReader Reader (`📖`)**: Export any long or foreign-language article (with cached local images) to a standalone `.html` and open it directly in KOReader's native crengine reader to use offline StarDict dictionaries, highlights, and AI plugins. Closing the article automatically restores your exact folder & page in KO Reeder.
+- **Offline Image Cache**: Automatically prefetches images for recent unread articles (`2 MB` per-image cap, magic-byte validation, tracking-pixel filter, 7-day / `40 MB` LRU auto-pruning). Pairs cleanly with Miniflux `MEDIA_PROXY_MODE=all`.
+- **Built-in i18n**: Automatically follows KOReader's UI language (**Auto / 中文 / English**), switchable live in Settings.
+
+---
 
 ## Installation
 
-1. Copy the `koreeder.koplugin` folder into your KOReader plugins directory:
+1. Download the latest `koreeder.koplugin.zip` from [Releases](https://github.com/xiaoshuaie/koreeder.koplugin/releases) and extract the `koreeder.koplugin` folder into your KOReader plugins directory:
    - **Kindle**: `/mnt/us/koreader/plugins/koreeder.koplugin`
-   - **Android**: `/sdcard/koreader/plugins/koreeder.koplugin`
    - **Kobo**: `.adds/koreader/plugins/koreeder.koplugin`
+   - **Android**: `/sdcard/koreader/plugins/koreeder.koplugin`
+   - **PocketBook**: `applications/koreader/plugins/koreeder.koplugin`
 2. Restart KOReader.
-3. Open **Search → KO Reeder** (or bind `KO Reeder (Miniflux)` in **Gesture Manager / QuickMenu**).
-4. Enter your Miniflux server URL and username/password (or API Token) and tap **Test & Save**.
+3. Open **Search → KO Reeder** — or bind **`KO Reeder (Miniflux)`** (`open_koreeder`) to a gesture / QuickMenu in **Gesture Manager**.
+4. Enter your Miniflux server URL and username/password (or `X-Auth-Token` API key), then tap **Test & Save**.
+
+---
+
+## Recommended Miniflux Setup
+
+- **2-Way Sync with iOS Reeder**: In Reeder, add a **Reader (Self-hosted, Google Reader API)** account using your Miniflux root URL (e.g. `https://miniflux.example.com`, without `/greader.php`).
+- **Full-Text Feeds**: Enable *Fetch original content* (`crawler = true`) in Miniflux for summary-only feeds; for one-off articles, use **`☰ → Fetch Full Text`** inside KO Reeder.
+- **Image Proxy**: Set `MEDIA_PROXY_MODE=all` and `MEDIA_PROXY_RESOURCE_TYPES=image` in Miniflux so e-ink devices never hit blocked or hotlink-protected image hosts directly.
+
+---
+
+## Development & Testing
+
+Run the zero-dependency LuaJIT test suite locally:
+
+```bash
+luajit tests/run_tests.lua
+```
+
+See [QA_CHECKLIST.md](./QA_CHECKLIST.md) for the end-to-end navigation, paging, offline sync, and layout verification checklist.
 
 ## License
 
-MIT
+[MIT](./LICENSE)
