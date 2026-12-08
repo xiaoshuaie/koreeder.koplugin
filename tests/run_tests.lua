@@ -589,6 +589,34 @@ test("i18n: switches cleanly between zh, en, and auto", function()
     G_reader_settings = nil
 end)
 
+test("reader: custom .ttf font staged to _active_font.ttf and preserved by ImgCache.clearAll", function()
+    local fonts_dir = TMP_DIR .. "/fonts"
+    os.execute("mkdir -p " .. fonts_dir)
+    local fake_font = fonts_dir .. "/TestWenKai.ttf"
+    local f = io.open(fake_font, "wb")
+    f:write("\0\1\0\0" .. string.rep("F", 1024))
+    f:close()
+
+    Config.set("reader_font_family", fake_font)
+    local ArticleReader = require("koreeder_reader")
+    local state = Store.load()
+    local reader = ArticleReader:new{
+        entries = state.entries,
+        index = 1,
+        state = state,
+    }
+    assertTrue(reader.html_widget.css:find('@font-face', 1, true) ~= nil, "@font-face injected in CSS")
+    assertTrue(reader.html_widget.css:find('url("_active_font.ttf")', 1, true) ~= nil, "staged _active_font.ttf referenced")
+
+    -- ImgCache.clearAll() must NOT delete _active_font.ttf
+    ImgCache.clearAll()
+    local staged_path = ImgCache.getCacheDir() .. "/_active_font.ttf"
+    local check_f = io.open(staged_path, "rb")
+    assertTrue(check_f ~= nil, "_active_font.ttf preserved after ImgCache.clearAll()")
+    check_f:close()
+    Config.set("reader_font_family", "default")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

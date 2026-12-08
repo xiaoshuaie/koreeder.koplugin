@@ -8,6 +8,7 @@ local LuaSettings = require("luasettings")
 local lfs         = require("libs/libkoreader-lfs")
 local Config      = require("koreeder_config")
 local ImgCache    = require("koreeder_imgcache")
+local T           = require("koreeder_i18n").t
 
 local Store = {}
 
@@ -334,7 +335,7 @@ function Store.sync(state, api, cfg, on_progress)
         end
         offset = offset + #batch
         if on_progress then
-            pcall(on_progress, string.format("Syncing… (%d articles)", #merged))
+            pcall(on_progress, string.format(T("Syncing… (%d)"), #merged))
         end
     end
 
@@ -384,7 +385,7 @@ function Store.sync(state, api, cfg, on_progress)
     pcall(ImgCache.prune, 7, cfg.image_cache_max_mb)
     if cfg.show_images and cfg.cache_images_on_sync then
         if on_progress then
-            pcall(on_progress, "Caching images…")
+            pcall(on_progress, T("Caching images…"))
         end
         pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent)
     end

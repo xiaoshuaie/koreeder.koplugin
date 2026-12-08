@@ -78,6 +78,8 @@ local ZH = {
 
     -- Typography
     ["Typography"]         = "排版设置",
+    ["Font: "]             = "字体: ",
+    ["Select Font"]        = "选择字体",
     ["Size: %d"]           = "字号: %d",
     ["Tighter"]            = "行距 -",
     ["Line: %.2f"]         = "行距: %.2f",

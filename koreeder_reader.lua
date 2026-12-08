@@ -5,6 +5,7 @@
 local Blitbuffer       = require("ffi/blitbuffer")
 local Button           = require("ui/widget/button")
 local ButtonDialog     = require("ui/widget/buttondialog")
+local DataStorage      = require("datastorage")
 local Device           = require("device")
 local Font             = require("ui/font")
 local FrameContainer   = require("ui/widget/container/framecontainer")
@@ -14,6 +15,7 @@ local HorizontalGroup  = require("ui/widget/horizontalgroup")
 local InfoMessage      = require("ui/widget/infomessage")
 local InputContainer   = require("ui/widget/container/inputcontainer")
 local LineWidget       = require("ui/widget/linewidget")
+local Menu             = require("ui/widget/menu")
 local NetworkMgr       = require("ui/network/manager")
 local Notification     = require("ui/widget/notification")
 local QRMessage        = require("ui/widget/qrmessage")
@@ -102,26 +104,122 @@ local function buildHtml(entry, cfg)
     })
 end
 
-local FONT_PRESETS = {
-    { id = "default", label = "Default",          css = "serif" },
-    { id = "wenkai",  label = "LXGW WenKai",      css = '"LXGW WenKai", "LXGW WenKai Medium", serif' },
-    { id = "serifcn", label = "Source Han Serif", css = '"Source Han Serif CN", "Noto Serif CJK SC", serif' },
-    { id = "sans",    label = "Sans",             css = "sans-serif" },
-}
-
-local function getFontCss(font_id)
-    for _, p in ipairs(FONT_PRESETS) do
-        if p.id == font_id then return p.css end
+local function scanCustomFonts()
+    local fonts = {}
+    local seen = {}
+    local function scanDir(dir)
+        local ok, iter, state = pcall(lfs.dir, dir)
+        if not ok then return end
+        for name in iter, state do
+            if name ~= "." and name ~= ".." and not name:match("^%.") then
+                local path = dir .. "/" .. name
+                local attr = lfs.attributes(path)
+                if attr and attr.mode == "file" then
+                    local lower = name:lower()
+                    if lower:match("%.ttf$") or lower:match("%.otf$") or lower:match("%.ttc$") then
+                        local label = name:gsub("%.[^%.]+$", "")
+                        if not seen[path] then
+                            seen[path] = true
+                            table.insert(fonts, { label = label, path = path })
+                        end
+                    end
+                elseif attr and attr.mode == "directory" then
+                    -- Scan 1 level deep (e.g. fonts/noto/...)
+                    local ok2, iter2, state2 = pcall(lfs.dir, path)
+                    if ok2 then
+                        for sub in iter2, state2 do
+                            if sub ~= "." and sub ~= ".." and not sub:match("^%.") then
+                                local spath = path .. "/" .. sub
+                                local sattr = lfs.attributes(spath)
+                                local slower = sub:lower()
+                                if sattr and sattr.mode == "file"
+                                    and (slower:match("%.ttf$") or slower:match("%.otf$") or slower:match("%.ttc$")) then
+                                    local slabel = sub:gsub("%.[^%.]+$", "")
+                                    if not seen[spath] then
+                                        seen[spath] = true
+                                        table.insert(fonts, { label = slabel, path = spath })
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
-    return "serif"
+    scanDir(DataStorage:getDataDir() .. "/fonts")
+    table.sort(fonts, function(a, b) return a.label:lower() < b.label:lower() end)
+    return fonts
+end
+
+-- Copy the selected custom font into html_resource_directory so MuPDF's sandbox
+-- loads it cleanly on FAT32/Android without symlinks.
+local function stageCustomFont(font_path)
+    if not font_path or font_path == "" or font_path == "default" or font_path == "sans" then
+        return nil
+    end
+    local src_attr = lfs.attributes(font_path)
+    if not src_attr or src_attr.mode ~= "file" then
+        return nil
+    end
+    local ext = font_path:lower():match("(%.[^%.]+)$") or ".ttf"
+    local dir = ImgCache.getCacheDir()
+    local target_name = "_active_font" .. ext
+    local target_path = dir .. "/" .. target_name
+
+    -- Remove stale _active_font with a different extension
+    for _, e in ipairs({ ".ttf", ".otf", ".ttc" }) do
+        if e ~= ext then
+            os.remove(dir .. "/_active_font" .. e)
+        end
+    end
+
+    local dst_attr = lfs.attributes(target_path)
+    if not dst_attr or dst_attr.size ~= src_attr.size then
+        local src = io.open(font_path, "rb")
+        if not src then return nil end
+        local data = src:read("*a")
+        src:close()
+        local dst = io.open(target_path, "wb")
+        if not dst then return nil end
+        dst:write(data)
+        dst:close()
+    end
+    return target_name
+end
+
+local function fontDisplayName(font_val)
+    if not font_val or font_val == "" or font_val == "default" then
+        return T("Default")
+    elseif font_val == "sans" then
+        return T("Sans")
+    end
+    local base = font_val:match("([^/]+)$") or font_val
+    return (base:gsub("%.[^%.]+$", ""))
 end
 
 local function buildCss(cfg)
     local fs = tonumber(cfg.reader_font_size) or 22
     local lh = tonumber(cfg.reader_line_height) or 1.55
-    local ff = getFontCss(cfg.reader_font_family)
+    local font_val = cfg.reader_font_family or "default"
+    local font_face_rule = ""
+    local ff = "serif"
+
+    if font_val == "sans" then
+        ff = "sans-serif"
+    elseif font_val ~= "default" and font_val ~= "" then
+        local staged = stageCustomFont(font_val)
+        if staged then
+            font_face_rule = string.format(
+                '@font-face { font-family: "KOReederCustom"; src: url("%s"); }\n',
+                staged
+            )
+            ff = '"KOReederCustom", serif'
+        end
+    end
+
     return string.format([[
-        @page { margin: 0; }
+        %s@page { margin: 0; }
         body {
             font-family: %s;
             font-size: %dpx;
@@ -169,7 +267,7 @@ local function buildCss(cfg)
             color: #000;
             text-decoration: underline;
         }
-    ]], ff, fs, lh)
+    ]], font_face_rule, ff, fs, lh)
 end
 
 function ArticleReader:init()
@@ -581,6 +679,36 @@ function ArticleReader:showArticleMenu()
     UIManager:show(dialog)
 end
 
+function ArticleReader:showFontPicker()
+    local cur = self.cfg.reader_font_family or "default"
+    local items = {
+        { text = T("Default"), value = "default", mandatory = (cur == "default") and "✓" or "" },
+        { text = T("Sans"),    value = "sans",    mandatory = (cur == "sans") and "✓" or "" },
+    }
+    for _, f in ipairs(scanCustomFonts()) do
+        table.insert(items, {
+            text = f.label,
+            value = f.path,
+            mandatory = (cur == f.path) and "✓" or "",
+        })
+    end
+
+    local picker
+    picker = Menu:new{
+        title = T("Select Font"),
+        item_table = items,
+        onMenuSelect = function(_, item)
+            UIManager:close(picker)
+            local ratio = self:_currentScrollRatio()
+            Config.set("reader_font_family", item.value)
+            self.cfg = Config.load()
+            self:_buildLayout(ratio)
+            UIManager:setDirty(self, "ui")
+        end,
+    }
+    UIManager:show(picker)
+end
+
 function ArticleReader:showTypographyDialog()
     local cfg = Config.load()
     self.cfg = cfg
@@ -596,19 +724,6 @@ function ArticleReader:showTypographyDialog()
         self:_buildLayout(ratio)
         UIManager:setDirty(self, "ui")
         self:showTypographyDialog()
-    end
-
-    local font_row = {}
-    for _, preset in ipairs(FONT_PRESETS) do
-        local name = T(preset.label)
-        local label = (preset.id == ff) and ("[" .. name .. "]") or name
-        table.insert(font_row, {
-            text = label,
-            callback = function()
-                Config.set("reader_font_family", preset.id)
-                applyAndReopen()
-            end,
-        })
     end
 
     dialog = ButtonDialog:new{
@@ -660,8 +775,15 @@ function ArticleReader:showTypographyDialog()
                     end,
                 },
             },
-            { font_row[1], font_row[2] },
-            { font_row[3], font_row[4] },
+            {
+                {
+                    text = T("Font: ") .. fontDisplayName(ff),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showFontPicker()
+                    end,
+                },
+            },
             {
                 {
                     text = T("Done"),

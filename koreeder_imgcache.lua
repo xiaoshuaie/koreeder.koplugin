@@ -307,7 +307,7 @@ function ImgCache.prune(max_age_days, max_total_mb)
     local total_bytes = 0
 
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
             local path = dir .. "/" .. name
             local attr = lfs.attributes(path)
             if attr and attr.mode == "file" then
@@ -340,7 +340,7 @@ function ImgCache.getStats()
     local count = 0
     local bytes = 0
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
             local attr = lfs.attributes(dir .. "/" .. name)
             if attr and attr.mode == "file" then
                 count = count + 1
@@ -355,7 +355,7 @@ function ImgCache.clearAll()
     local dir = ImgCache.getCacheDir()
     local removed = 0
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
             if os.remove(dir .. "/" .. name) then
                 removed = removed + 1
             end
