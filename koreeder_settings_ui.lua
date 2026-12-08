@@ -16,6 +16,45 @@ local T        = require("koreeder_i18n").t
 
 local SettingsUI = {}
 
+function SettingsUI.showAdvancedServerDialog(on_back)
+    local cfg = Config.load()
+    local dialog
+    dialog = MultiInputDialog:new{
+        title = T("Advanced Server"),
+        fields = {
+            {
+                text = cfg.fallback_url or "",
+                description = T("Fallback URL (optional)"),
+                hint = "http://192.168.1.10:8080",
+            },
+        },
+        buttons = {
+            {
+                {
+                    text = T("Back"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        if on_back then on_back() end
+                    end,
+                },
+                {
+                    text = T("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local fields = dialog:getFields()
+                        cfg.fallback_url = (fields[1] or ""):gsub("%s+", "")
+                        Config.save(cfg)
+                        UIManager:close(dialog)
+                        if on_back then on_back() end
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
 function SettingsUI.showServerDialog(on_saved)
     local cfg = Config.load()
     local dialog
@@ -24,13 +63,8 @@ function SettingsUI.showServerDialog(on_saved)
         fields = {
             {
                 text = cfg.server_url or "",
-                description = T("Server URL"),
+                description = T("Server URL *"),
                 hint = "https://miniflux.example.com",
-            },
-            {
-                text = cfg.fallback_url or "",
-                description = T("Fallback URL (optional)"),
-                hint = "http://192.168.1.10:8080",
             },
             {
                 text = cfg.username or "",
@@ -58,15 +92,29 @@ function SettingsUI.showServerDialog(on_saved)
                     end,
                 },
                 {
+                    text = T("Advanced"),
+                    callback = function()
+                        local fields = dialog:getFields()
+                        cfg.server_url = (fields[1] or ""):gsub("%s+", "")
+                        cfg.username   = (fields[2] or ""):gsub("%s+", "")
+                        cfg.password   = fields[3] or ""
+                        cfg.api_token  = (fields[4] or ""):gsub("%s+", "")
+                        Config.save(cfg)
+                        UIManager:close(dialog)
+                        SettingsUI.showAdvancedServerDialog(function()
+                            SettingsUI.showServerDialog(on_saved)
+                        end)
+                    end,
+                },
+                {
                     text = T("Test & Save"),
                     is_enter_default = true,
                     callback = function()
                         local fields = dialog:getFields()
-                        cfg.server_url   = (fields[1] or ""):gsub("%s+", "")
-                        cfg.fallback_url = (fields[2] or ""):gsub("%s+", "")
-                        cfg.username     = (fields[3] or ""):gsub("%s+", "")
-                        cfg.password     = fields[4] or ""
-                        cfg.api_token    = (fields[5] or ""):gsub("%s+", "")
+                        cfg.server_url = (fields[1] or ""):gsub("%s+", "")
+                        cfg.username   = (fields[2] or ""):gsub("%s+", "")
+                        cfg.password   = fields[3] or ""
+                        cfg.api_token  = (fields[4] or ""):gsub("%s+", "")
                         Config.save(cfg)
                         UIManager:close(dialog)
 

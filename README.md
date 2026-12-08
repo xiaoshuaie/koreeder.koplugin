@@ -47,7 +47,7 @@ Open **`☰ → Server`** (auto-opens on first launch):
 | Field | Required | Description |
 | :--- | :---: | :--- |
 | **Server URL** | Yes | Your Miniflux address (e.g. `https://miniflux.example.com` or `http://192.168.1.10:8080`). |
-| **Fallback URL** | Optional | Leave blank if you only use one URL. Optional secondary address (e.g. remote HTTPS when away from Home LAN). |
+| **Fallback URL** | Optional (*Advanced*) | Under **Advanced**; leave blank if you only use one URL. Optional secondary address (e.g. remote HTTPS when away from Home LAN). |
 | **Username & Password** | Either | Miniflux account credentials (leave blank if using API Token). |
 | **API Token** | Either | Miniflux `X-Auth-Token` (recommended; overrides username/password if set). |
 
