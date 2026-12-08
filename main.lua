@@ -30,6 +30,10 @@ function KOReeder:onOpenKOReeder()
 end
 
 function KOReeder:onCloseDocument()
+    local Config = require("koreeder_config")
+    if Config._switching_native then
+        return
+    end
     local doc = self.ui and self.ui.document
     local file = doc and doc.file
     if file and file:find("koreeder/articles/article_", 1, true) then

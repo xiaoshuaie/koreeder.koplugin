@@ -38,13 +38,28 @@ local ArticleReader = InputContainer:extend{
     on_close_all = nil,
 }
 
-local function formatDate(iso)
+local function formatShortDate(iso)
     if not iso or iso == "" then return "" end
-    local y, m, d, H, M = iso:match("^(%d%d%d%d)-(%d%d)-(%d%d)T(%d%d):(%d%d)")
-    if y then
-        return string.format("%s-%s-%s %s:%s", y, m, d, H, M)
+    local m, d, H, M = iso:match("^%d%d%d%d-(%d%d)-(%d%d)T(%d%d):(%d%d)")
+    if m then
+        return string.format("%s-%s %s:%s", m, d, H, M)
     end
     return iso:sub(1, 10)
+end
+
+local function buildSubtitle(entry)
+    local parts = {}
+    if entry.feed_title and entry.feed_title ~= "" then
+        table.insert(parts, entry.feed_title)
+    end
+    if entry.author and entry.author ~= "" and entry.author ~= entry.feed_title then
+        table.insert(parts, entry.author)
+    end
+    local dt = formatShortDate(entry.published_at)
+    if dt ~= "" then
+        table.insert(parts, dt)
+    end
+    return table.concat(parts, " · ")
 end
 
 local function escapeHtml(s)
@@ -71,26 +86,15 @@ local function buildHtml(entry, cfg)
         })
     end
 
-    local meta_parts = {}
-    if entry.feed_title and entry.feed_title ~= "" then
-        table.insert(meta_parts, escapeHtml(entry.feed_title))
-    end
-    if entry.author and entry.author ~= "" then
-        table.insert(meta_parts, escapeHtml(entry.author))
-    end
-    local dt = formatDate(entry.published_at)
-    if dt ~= "" then
-        table.insert(meta_parts, dt)
-    end
-    if entry.reading_time and entry.reading_time > 0 then
-        table.insert(meta_parts, string.format("%d min", entry.reading_time))
+    -- Show full title at top of page 1 if long enough to be truncated in TitleBar
+    local title_block = ""
+    if entry.title and #entry.title > 42 then
+        title_block = "<h1>" .. escapeHtml(entry.title) .. "</h1><hr/>"
     end
 
     return table.concat({
         "<html><body>",
-        "<h1>", escapeHtml(entry.title), "</h1>",
-        "<div class='meta'>", table.concat(meta_parts, " · "), "</div>",
-        "<hr/>",
+        title_block,
         "<div class='content'>", body, "</div>",
         "</body></html>",
     })
@@ -215,7 +219,7 @@ function ArticleReader:_openCurrent()
     UIManager:setDirty(self, "full")
 end
 
-function ArticleReader:_buildLayout()
+function ArticleReader:_buildLayout(restore_ratio)
     local entry = self:_currentEntry()
     local w = Screen:getWidth()
     local h = Screen:getHeight()
@@ -223,9 +227,10 @@ function ArticleReader:_buildLayout()
 
     local title_bar = TitleBar:new{
         width = w,
-        title = entry.feed_title or _("Article"),
-        subtitle = string.format("%d / %d", self.index, #self.entries),
+        title = entry.title or _("Article"),
+        subtitle = buildSubtitle(entry),
         title_shrink_font_to_fit = true,
+        subtitle_truncate_left = false,
         left_icon = "appbar.menu",
         left_icon_tap_callback = function()
             self:showArticleMenu()
@@ -236,8 +241,16 @@ function ArticleReader:_buildLayout()
     }
     self.title_bar = title_bar
 
-    local btn_w = math.floor(w / 6)
+    local btn_w = math.floor(w / 5)
     local icon_sz = Screen:scaleBySize(26)
+    self.star_btn = Button:new{
+        icon = entry.starred and "star.full" or "star.empty",
+        icon_width = icon_sz,
+        icon_height = icon_sz,
+        width = btn_w,
+        bordersize = 0,
+        callback = function() self:toggleStar() end,
+    }
     local footer_buttons = HorizontalGroup:new{
         align = "center",
         Button:new{
@@ -249,22 +262,7 @@ function ArticleReader:_buildLayout()
             enabled = self.index > 1,
             callback = function() self:goPrevArticle() end,
         },
-        Button:new{
-            icon = entry.starred and "star.full" or "star.empty",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:toggleStar() end,
-        },
-        Button:new{
-            icon = "appbar.pageview",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:fetchFullText() end,
-        },
+        self.star_btn,
         Button:new{
             icon = "appbar.textsize",
             icon_width = icon_sz,
@@ -285,7 +283,7 @@ function ArticleReader:_buildLayout()
             icon = "chevron.right",
             icon_width = icon_sz,
             icon_height = icon_sz,
-            width = w - btn_w * 5,
+            width = w - btn_w * 4,
             bordersize = 0,
             enabled = self.index < #self.entries,
             callback = function() self:goNextArticle() end,
@@ -306,24 +304,40 @@ function ArticleReader:_buildLayout()
         dialog = self,
     }
 
-    -- Hook ScrollHtmlWidget:scrollText so tap/swipe/key paging at the bottom
-    -- seamlessly advances to the next article (and marks read locally offline).
+    -- Hook ScrollHtmlWidget boundary handlers so side keys, tap, and vertical
+    -- swipe all advance cleanly to next/prev article at the top/bottom edge.
     local orig_scroll = self.html_widget.scrollText
+    self.html_widget.onScrollDown = function(hw)
+        local hb = hw.htmlbox_widget
+        if hb and hb.page_count and hb.page_number >= hb.page_count then
+            self:goNextArticle()
+            return true
+        end
+        if orig_scroll then orig_scroll(hw, 1) end
+        return true
+    end
+    self.html_widget.onScrollUp = function(hw)
+        local hb = hw.htmlbox_widget
+        if hb and hb.page_number and hb.page_number <= 1 then
+            self:goPrevArticle()
+            return true
+        end
+        if orig_scroll then orig_scroll(hw, -1) end
+        return true
+    end
     if orig_scroll then
         self.html_widget.scrollText = function(hw, direction)
-            local hb = hw.htmlbox_widget
-            if direction > 0 and hb and hb.page_count and hb.page_number >= hb.page_count then
-                self:goNextArticle()
-                return
-            elseif direction < 0 and hb and hb.page_number and hb.page_number <= 1 then
-                self:goPrevArticle()
-                return
+            if direction > 0 then
+                hw:onScrollDown()
+            elseif direction < 0 then
+                hw:onScrollUp()
             end
-            orig_scroll(hw, direction)
-            self:_updatePageSubtitle()
         end
     end
-    self:_updatePageSubtitle()
+
+    if restore_ratio and restore_ratio > 0 and self.html_widget.scrollToRatio then
+        pcall(self.html_widget.scrollToRatio, self.html_widget, restore_ratio)
+    end
 
     self[1] = FrameContainer:new{
         width = w,
@@ -357,41 +371,25 @@ function ArticleReader:_buildLayout()
     }
 end
 
-function ArticleReader:_updatePageSubtitle()
-    if not self.title_bar then return end
-    local sub = string.format("%d / %d", self.index, #self.entries)
-    local hb = self.html_widget and self.html_widget.htmlbox_widget
-    if hb and hb.page_count and hb.page_count > 1 then
-        sub = string.format("%s · p.%d/%d", sub, hb.page_number or 1, hb.page_count)
-    end
-    if self.title_bar.setSubTitle then
-        self.title_bar:setSubTitle(sub)
-    end
+function ArticleReader:onScrollDown()
+    return self:onNextPage()
+end
+
+function ArticleReader:onScrollUp()
+    return self:onPrevPage()
 end
 
 function ArticleReader:onNextPage()
-    if self.html_widget then
-        if self.html_widget.scrollText then
-            self.html_widget:scrollText(1)
-            return true
-        elseif self.html_widget.scrollDown then
-            self.html_widget:scrollDown()
-            return true
-        end
+    if self.html_widget and self.html_widget.onScrollDown then
+        return self.html_widget:onScrollDown()
     end
     self:goNextArticle()
     return true
 end
 
 function ArticleReader:onPrevPage()
-    if self.html_widget then
-        if self.html_widget.scrollText then
-            self.html_widget:scrollText(-1)
-            return true
-        elseif self.html_widget.scrollUp then
-            self.html_widget:scrollUp()
-            return true
-        end
+    if self.html_widget and self.html_widget.onScrollUp then
+        return self.html_widget:onScrollUp()
     end
     self:goPrevArticle()
     return true
@@ -430,13 +428,28 @@ function ArticleReader:goPrevArticle()
     end
 end
 
+function ArticleReader:_currentScrollRatio()
+    if self.html_widget and self.html_widget.getCurrentRatio then
+        local ok, r = pcall(self.html_widget.getCurrentRatio, self.html_widget)
+        if ok and type(r) == "number" then return r end
+    end
+    return 0
+end
+
 function ArticleReader:toggleStar()
     local entry = self:_currentEntry()
     if not entry then return end
     local starred = Store.toggleEntryStar(self.state, entry.id)
     if self.on_update then self.on_update() end
-    self:_buildLayout()
-    UIManager:setDirty(self, "ui")
+    -- Update star icon in place without resetting reading scroll position!
+    if self.star_btn and self.star_btn.setIcon then
+        self.star_btn:setIcon(starred and "star.full" or "star.empty", self.star_btn.width)
+        UIManager:setDirty(self, "ui")
+    else
+        local ratio = self:_currentScrollRatio()
+        self:_buildLayout(ratio)
+        UIManager:setDirty(self, "ui")
+    end
     UIManager:show(Notification:new{
         text = starred and _("Starred (will sync)") or _("Unstarred (will sync)"),
     })
@@ -448,8 +461,6 @@ function ArticleReader:toggleRead()
     local next_status = (entry.status == "read") and "unread" or "read"
     Store.setEntryStatus(self.state, entry.id, next_status)
     if self.on_update then self.on_update() end
-    self:_buildLayout()
-    UIManager:setDirty(self, "ui")
     UIManager:show(Notification:new{
         text = (next_status == "read") and _("Marked read") or _("Marked unread"),
     })
@@ -512,10 +523,10 @@ function ArticleReader:showArticleMenu()
             },
             {
                 {
-                    text = _("Typography (Aa)"),
+                    text = _("Fetch Full Text"),
                     callback = function()
                         UIManager:close(dialog)
-                        self:showTypographyDialog()
+                        self:fetchFullText()
                     end,
                 },
                 {
@@ -545,8 +556,9 @@ function ArticleReader:showTypographyDialog()
     local dialog
     local function applyAndReopen()
         UIManager:close(dialog)
+        local ratio = self:_currentScrollRatio()
         self.cfg = Config.load()
-        self:_buildLayout()
+        self:_buildLayout(ratio)
         UIManager:setDirty(self, "ui")
         self:showTypographyDialog()
     end
@@ -679,7 +691,7 @@ function ArticleReader:openInNativeReader()
     if entry.author and entry.author ~= "" then
         table.insert(meta_parts, escapeHtml(entry.author))
     end
-    local dt = formatDate(entry.published_at)
+    local dt = formatShortDate(entry.published_at)
     if dt ~= "" then table.insert(meta_parts, dt) end
     if entry.reading_time and entry.reading_time > 0 then
         table.insert(meta_parts, string.format("%d min", entry.reading_time))
@@ -712,6 +724,9 @@ function ArticleReader:openInNativeReader()
     f:write(html)
     f:close()
 
+    -- Guard against main.lua onCloseDocument() firing while replacing an older article in ReaderUI
+    Config._switching_native = true
+
     if self.on_close_all then
         self.on_close_all()
     else
@@ -720,7 +735,14 @@ function ArticleReader:openInNativeReader()
 
     UIManager:scheduleIn(0.1, function()
         local ReaderUI = require("apps/reader/readerui")
-        ReaderUI:showReader(html_path)
+        if ReaderUI.instance and ReaderUI.instance.switchDocument then
+            ReaderUI.instance:switchDocument(html_path)
+        else
+            ReaderUI:showReader(html_path)
+        end
+        UIManager:scheduleIn(0.6, function()
+            Config._switching_native = false
+        end)
         UIManager:scheduleIn(0.3, function()
             UIManager:show(Notification:new{
                 text = _("Tap top edge to exit, or hold top-left → KO Reeder"),

@@ -495,10 +495,17 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     reader:onNextPage()
     assertEq(mock_scroll_calls[1], 1, "page 1 -> page 2 via scrollText(1)")
     assertEq(reader.index, 1, "still on article 1 at page 2")
+    assertEq(reader.title_bar.title, "U1", "TitleBar displays article title")
+    assertTrue(reader.title_bar.subtitle:find("F2", 1, true) ~= nil, "TitleBar subtitle includes feed name")
+
+    -- Toggling star on page 2 MUST NOT jump back to page 1!
+    reader.star_btn.setIcon = function(btn, ic) btn.icon = ic end
+    reader:toggleStar()
+    assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "toggleStar preserves page 2 without jumping to page 1")
 
     -- Page 2 (bottom!) -> automatically advances to article 2 and marks it read locally
-    reader:onNextPage()
-    assertEq(reader.index, 2, "at bottom, onNextPage advances to article 2")
+    reader:onScrollDown()
+    assertEq(reader.index, 2, "at bottom, onScrollDown advances to article 2")
     assertEq(state.entries[2].status, "read", "article 2 marked read locally")
     assertEq(state.pending_read["202"], true, "article 2 queued in pending_read for offline sync")
 
