@@ -8,31 +8,68 @@ local ImgCache    = require("koreeder_imgcache")
 
 local Store = {}
 
-local function getCachePath()
-    return Config.getBaseDir() .. "/cache.lua"
+local function getEntriesPath()
+    return Config.getBaseDir() .. "/cache_entries.lua"
+end
+
+local function getStatePath()
+    return Config.getBaseDir() .. "/cache_state.lua"
 end
 
 function Store.load()
-    local s = LuaSettings:open(getCachePath())
+    local e_store = LuaSettings:open(getEntriesPath())
+    local s_store = LuaSettings:open(getStatePath())
+
+    local entries          = e_store:readSetting("entries") or {}
+    local status_overrides = s_store:readSetting("status_overrides") or {}
+    local star_overrides   = s_store:readSetting("star_overrides") or {}
+
+    -- Apply lightweight local read/star overrides on top of cached entries
+    for _, e in ipairs(entries) do
+        local key = tostring(e.id)
+        if status_overrides[key] ~= nil then
+            e.status = status_overrides[key]
+        end
+        if star_overrides[key] ~= nil then
+            e.starred = star_overrides[key]
+        end
+    end
+
     return {
-        entries        = s:readSetting("entries") or {},
-        feeds          = s:readSetting("feeds") or {},
-        last_sync      = s:readSetting("last_sync") or 0,
-        pending_read   = s:readSetting("pending_read") or {},
-        pending_unread = s:readSetting("pending_unread") or {},
-        pending_star   = s:readSetting("pending_star") or {},
+        entries          = entries,
+        feeds            = e_store:readSetting("feeds") or {},
+        last_sync        = e_store:readSetting("last_sync") or 0,
+        pending_read     = s_store:readSetting("pending_read") or {},
+        pending_unread   = s_store:readSetting("pending_unread") or {},
+        pending_star     = s_store:readSetting("pending_star") or {},
+        status_overrides = status_overrides,
+        star_overrides   = star_overrides,
     }
 end
 
+-- Fast (< 2 KB) save for read/star toggles and pending sync queue
+function Store.saveState(state)
+    local s_store = LuaSettings:open(getStatePath())
+    s_store:saveSetting("pending_read", state.pending_read or {})
+    s_store:saveSetting("pending_unread", state.pending_unread or {})
+    s_store:saveSetting("pending_star", state.pending_star or {})
+    s_store:saveSetting("status_overrides", state.status_overrides or {})
+    s_store:saveSetting("star_overrides", state.star_overrides or {})
+    s_store:flush()
+end
+
+-- Heavy save for full article HTML and feeds (only on sync / full-text fetch)
+function Store.saveEntries(state)
+    local e_store = LuaSettings:open(getEntriesPath())
+    e_store:saveSetting("entries", state.entries or {})
+    e_store:saveSetting("feeds", state.feeds or {})
+    e_store:saveSetting("last_sync", state.last_sync or 0)
+    e_store:flush()
+end
+
 function Store.save(state)
-    local s = LuaSettings:open(getCachePath())
-    s:saveSetting("entries", state.entries or {})
-    s:saveSetting("feeds", state.feeds or {})
-    s:saveSetting("last_sync", state.last_sync or 0)
-    s:saveSetting("pending_read", state.pending_read or {})
-    s:saveSetting("pending_unread", state.pending_unread or {})
-    s:saveSetting("pending_star", state.pending_star or {})
-    s:flush()
+    Store.saveEntries(state)
+    Store.saveState(state)
 end
 
 -- Strip HTML and collapse whitespace into a clean single-line excerpt.
@@ -97,7 +134,7 @@ function Store.normalizeEntry(raw)
     }
 end
 
--- Queue a read/unread status mutation locally (applied immediately to cached entry).
+-- Queue a read/unread status mutation locally (writes only lightweight state).
 function Store.setEntryStatus(state, entry_id, new_status)
     local id_key = tostring(entry_id)
     for _, e in ipairs(state.entries) do
@@ -106,6 +143,8 @@ function Store.setEntryStatus(state, entry_id, new_status)
             break
         end
     end
+    state.status_overrides = state.status_overrides or {}
+    state.status_overrides[id_key] = new_status
     if new_status == "read" then
         state.pending_read[id_key] = true
         state.pending_unread[id_key] = nil
@@ -113,7 +152,7 @@ function Store.setEntryStatus(state, entry_id, new_status)
         state.pending_unread[id_key] = true
         state.pending_read[id_key] = nil
     end
-    Store.save(state)
+    Store.saveState(state)
 end
 
 -- Queue a star toggle locally (two toggles cancel out before sync).
@@ -127,12 +166,14 @@ function Store.toggleEntryStar(state, entry_id)
             break
         end
     end
+    state.star_overrides = state.star_overrides or {}
+    state.star_overrides[id_key] = new_starred
     if state.pending_star[id_key] then
         state.pending_star[id_key] = nil
     else
         state.pending_star[id_key] = true
     end
-    Store.save(state)
+    Store.saveState(state)
     return new_starred
 end
 
@@ -144,7 +185,7 @@ function Store.updateEntryContent(state, entry_id, html)
             break
         end
     end
-    Store.save(state)
+    Store.saveEntries(state)
 end
 
 -- Flush queued offline mutations to Miniflux before pulling fresh entries.
@@ -177,7 +218,7 @@ function Store.flushPending(state, api, cfg)
         end
     end
 
-    Store.save(state)
+    Store.saveState(state)
     return true, nil
 end
 
@@ -190,7 +231,7 @@ function Store.countPending(state)
 end
 
 -- Perform a full sync: push pending read/star -> pull unread + starred + feeds.
-function Store.sync(state, api, cfg)
+function Store.sync(state, api, cfg, on_progress)
     local ok, err = Store.flushPending(state, api, cfg)
     if not ok then
         return false, err
@@ -243,11 +284,16 @@ function Store.sync(state, api, cfg)
         state.feeds = feeds
     end
     state.last_sync = os.time()
+    state.status_overrides = {}
+    state.star_overrides = {}
     Store.save(state)
 
     -- Prune old cached images and prefetch images for newest unread entries
     pcall(ImgCache.prune, 7, cfg.image_cache_max_mb)
     if cfg.show_images and cfg.cache_images_on_sync then
+        if on_progress then
+            pcall(on_progress, "Caching images…")
+        end
         pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url)
     end
 

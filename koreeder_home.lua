@@ -45,13 +45,19 @@ local NavRow = InputContainer:extend{
 }
 
 function NavRow:init()
-    self.dimen = Geom:new{ w = self.width, h = self.height }
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
     self.ges_events = {
         Tap = {
-            GestureRange:new{ ges = "tap", range = self.dimen },
+            GestureRange:new{
+                ges = "tap",
+                range = function() return self.dimen end,
+            },
         },
         Hold = {
-            GestureRange:new{ ges = "hold", range = self.dimen },
+            GestureRange:new{
+                ges = "hold",
+                range = function() return self.dimen end,
+            },
         },
     }
 
@@ -103,6 +109,12 @@ function NavRow:init()
         background = Blitbuffer.COLOR_WHITE,
         row_content,
     }
+end
+
+function NavRow:paintTo(bb, x, y)
+    self.dimen.x = x
+    self.dimen.y = y
+    self[1]:paintTo(bb, x, y)
 end
 
 function NavRow:onTap()
@@ -554,7 +566,12 @@ function ReederHome:syncNow()
         UIManager:show(msg)
         UIManager:forceRePaint()
 
-        local ok, err = Store.sync(self.state, API, self.cfg)
+        local ok, err = Store.sync(self.state, API, self.cfg, function(stage_text)
+            UIManager:close(msg)
+            msg = InfoMessage:new{ text = stage_text }
+            UIManager:show(msg)
+            UIManager:forceRePaint()
+        end)
         UIManager:close(msg)
 
         if ok then

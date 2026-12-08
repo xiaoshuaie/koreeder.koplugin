@@ -305,15 +305,23 @@ function ArticleReader:_buildLayout()
 end
 
 function ArticleReader:onNextPage()
-    if self.html_widget and self.html_widget.scrollDown then
-        self.html_widget:scrollDown()
+    if self.html_widget then
+        if self.html_widget.scrollText then
+            self.html_widget:scrollText(1)
+        elseif self.html_widget.scrollDown then
+            self.html_widget:scrollDown()
+        end
     end
     return true
 end
 
 function ArticleReader:onPrevPage()
-    if self.html_widget and self.html_widget.scrollUp then
-        self.html_widget:scrollUp()
+    if self.html_widget then
+        if self.html_widget.scrollText then
+            self.html_widget:scrollText(-1)
+        elseif self.html_widget.scrollUp then
+            self.html_widget:scrollUp()
+        end
     end
     return true
 end

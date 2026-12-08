@@ -14,7 +14,7 @@ local Config = require("koreeder_config")
 
 local ImgCache = {}
 
-local TIMEOUT_SEC    = 6
+local TIMEOUT_SEC    = 4
 local MAX_BYTES      = 2 * 1024 * 1024 -- 2 MB hard cap per image
 local MIN_BYTES      = 200             -- skip 1x1 tracking pixels
 local MAX_REDIRECTS  = 2
@@ -111,7 +111,7 @@ local function fetchBytes(url, cfg, active_base_url, depth)
     if depth > MAX_REDIRECTS then return nil end
 
     local headers = {
-        ["User-Agent"] = "KO-Reeder/0.3.0 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.3.1 (KOReader)",
         ["Accept"] = "image/*,*/*;q=0.8",
     }
     if shouldSendMinifluxAuth(url, cfg, active_base_url) then
@@ -265,8 +265,8 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url)
     if not cfg or not cfg.show_images or not cfg.cache_images_on_sync then
         return 0
     end
-    local max_entries = tonumber(cfg.image_cache_entries) or 20
-    local max_per_entry = 6
+    local max_entries = tonumber(cfg.image_cache_entries) or 10
+    local max_per_entry = 4
     local seen_entries = 0
     local cached_count = 0
 
