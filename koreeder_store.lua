@@ -4,6 +4,7 @@
 
 local LuaSettings = require("luasettings")
 local Config      = require("koreeder_config")
+local ImgCache    = require("koreeder_imgcache")
 
 local Store = {}
 
@@ -243,6 +244,13 @@ function Store.sync(state, api, cfg)
     end
     state.last_sync = os.time()
     Store.save(state)
+
+    -- Prune old cached images and prefetch images for newest unread entries
+    pcall(ImgCache.prune, 7, cfg.image_cache_max_mb)
+    if cfg.show_images and cfg.cache_images_on_sync then
+        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url)
+    end
+
     return true, nil
 end
 

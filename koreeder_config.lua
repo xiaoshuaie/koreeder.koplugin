@@ -17,13 +17,16 @@ Config.DEFAULTS = {
     username          = "",
     password          = "",
     api_token         = "",
-    sync_limit        = 100,
-    show_images       = true,
-    show_excerpt      = true,
-    mark_read_on_open = true,
-    reader_font_size  = 22,
-    list_font_size    = 18,
-    items_per_page    = 6,
+    sync_limit           = 100,
+    show_images          = true,
+    cache_images_on_sync = true,
+    image_cache_entries  = 20,
+    image_cache_max_mb   = 40,
+    show_excerpt         = true,
+    mark_read_on_open    = true,
+    reader_font_size     = 22,
+    list_font_size       = 18,
+    items_per_page       = 6,
 }
 
 local function ensureDir()

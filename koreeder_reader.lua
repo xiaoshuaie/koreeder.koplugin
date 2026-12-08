@@ -23,9 +23,10 @@ local UIManager        = require("ui/uimanager")
 local VerticalGroup    = require("ui/widget/verticalgroup")
 local _                = require("gettext")
 
-local Config = require("koreeder_config")
-local API    = require("koreeder_api")
-local Store  = require("koreeder_store")
+local Config   = require("koreeder_config")
+local API      = require("koreeder_api")
+local Store    = require("koreeder_store")
+local ImgCache = require("koreeder_imgcache")
 
 local ArticleReader = InputContainer:extend{
     entries = nil,
@@ -57,6 +58,13 @@ local function buildHtml(entry, cfg)
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
         body = body:gsub("<figure.-</figure>", "")
+    else
+        local is_online = NetworkMgr:isOnline()
+        body = ImgCache.prepareHtml(body, cfg, {
+            allow_network = is_online,
+            max_images = 16,
+            active_base_url = API.last_active_url,
+        })
     end
 
     local meta_parts = {}
@@ -257,6 +265,7 @@ function ArticleReader:_buildLayout()
     self.html_widget = ScrollHtmlWidget:new{
         html_body = buildHtml(entry, self.cfg),
         css = buildCss(self.cfg),
+        html_resource_directory = ImgCache.getCacheDir(),
         default_font_size = tonumber(self.cfg.reader_font_size) or 22,
         width = w - pad * 2,
         height = html_h,

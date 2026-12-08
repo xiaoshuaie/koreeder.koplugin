@@ -22,7 +22,7 @@ end
 local function buildAuthHeaders(cfg)
     local headers = {
         ["Accept"] = "application/json",
-        ["User-Agent"] = "KO-Reeder/0.2.0 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.3.0 (KOReader)",
     }
     if cfg.api_token and cfg.api_token ~= "" then
         headers["X-Auth-Token"] = cfg.api_token
@@ -103,6 +103,7 @@ local function request(cfg, method, path, body_tbl)
     for _, base_url in ipairs(urls) do
         local data, err = rawRequest(base_url, method, path, cfg, body_tbl)
         if data ~= nil then
+            API.last_active_url = trimSlash(base_url)
             return data, nil
         end
         last_err = err

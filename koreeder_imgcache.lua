@@ -1,0 +1,364 @@
+-- KO Reeder: Offline Image Cache & HTML Image Rewriter
+-- Downloads article images into <data>/koreeder/img_cache with strict e-ink
+-- guardrails (2 MB max size, magic-byte validation, tracking-pixel skip,
+-- 7-day / 40 MB automatic LRU pruning) and rewrites <img src> to local
+-- filenames resolved via ScrollHtmlWidget's html_resource_directory.
+
+local http   = require("socket.http")
+local https  = require("ssl.https")
+local lfs    = require("libs/libkoreader-lfs")
+local mime   = require("mime")
+local logger = require("logger")
+
+local Config = require("koreeder_config")
+
+local ImgCache = {}
+
+local TIMEOUT_SEC    = 6
+local MAX_BYTES      = 2 * 1024 * 1024 -- 2 MB hard cap per image
+local MIN_BYTES      = 200             -- skip 1x1 tracking pixels
+local MAX_REDIRECTS  = 2
+
+function ImgCache.getCacheDir()
+    local dir = Config.getBaseDir() .. "/img_cache"
+    lfs.mkdir(dir)
+    return dir
+end
+
+-- Pure-Lua dual 32-bit FNV-1a hash (16 hex chars, zero external dependencies)
+local function hashUrl(str)
+    local h1 = 2166136261
+    local h2 = 33554467
+    for i = 1, #str do
+        local b = str:byte(i)
+        h1 = ((h1 * 16777619) + b) % 4294967296
+        h2 = ((h2 * 16777619) + b + i) % 4294967296
+    end
+    return string.format("%08x%08x", h1, h2)
+end
+
+local function detectImageExt(bytes)
+    if not bytes or #bytes < 12 then return nil end
+    local b1, b2, b3, b4 = bytes:byte(1, 4)
+    if b1 == 0xFF and b2 == 0xD8 and b3 == 0xFF then
+        return ".jpg"
+    elseif b1 == 0x89 and b2 == 0x50 and b3 == 0x4E and b4 == 0x47 then
+        return ".png"
+    elseif bytes:sub(1, 4) == "GIF8" then
+        return ".gif"
+    elseif bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then
+        return ".webp"
+    elseif b1 == 0x42 and b2 == 0x4D then
+        return ".bmp"
+    end
+    return nil
+end
+
+local function findExistingFile(hash)
+    local dir = ImgCache.getCacheDir()
+    for _, ext in ipairs({ ".jpg", ".png", ".gif", ".webp", ".bmp" }) do
+        local name = hash .. ext
+        if lfs.attributes(dir .. "/" .. name, "mode") == "file" then
+            return name
+        end
+    end
+    return nil
+end
+
+local function trimSlash(u)
+    if not u then return "" end
+    return (u:gsub("/+$", ""))
+end
+
+local function resolveUrl(raw_url, cfg, active_base_url)
+    if not raw_url or raw_url == "" then return nil end
+    local url = raw_url
+        :gsub("&amp;", "&")
+        :gsub("^%s+", "")
+        :gsub("%s+$", "")
+
+    if url == "" or url:match("^data:") or url:match("^file:") then
+        return nil
+    end
+    if url:match("^//") then
+        return "https:" .. url
+    end
+    if url:match("^/") then
+        local base = trimSlash(active_base_url or (cfg and cfg.server_url) or "")
+        if base == "" then return nil end
+        return base .. url
+    end
+    if url:match("^https?://") then
+        return url
+    end
+    return nil
+end
+
+local function shouldSendMinifluxAuth(url, cfg, active_base_url)
+    if not cfg then return false end
+    local bases = { active_base_url, cfg.server_url, cfg.fallback_url }
+    for _, b in ipairs(bases) do
+        local clean = trimSlash(b)
+        if clean ~= "" and url:sub(1, #clean) == clean then
+            return true
+        end
+    end
+    return false
+end
+
+local function fetchBytes(url, cfg, active_base_url, depth)
+    depth = depth or 0
+    if depth > MAX_REDIRECTS then return nil end
+
+    local headers = {
+        ["User-Agent"] = "KO-Reeder/0.3.0 (KOReader)",
+        ["Accept"] = "image/*,*/*;q=0.8",
+    }
+    if shouldSendMinifluxAuth(url, cfg, active_base_url) then
+        if cfg.api_token and cfg.api_token ~= "" then
+            headers["X-Auth-Token"] = cfg.api_token
+        elseif cfg.username and cfg.username ~= "" then
+            headers["Authorization"] = "Basic " .. mime.b64(cfg.username .. ":" .. (cfg.password or ""))
+        end
+    end
+
+    local chunks = {}
+    local total = 0
+    local aborted = false
+
+    local function boundedSink(chunk, err)
+        if not chunk then
+            return 1
+        end
+        total = total + #chunk
+        if total > MAX_BYTES then
+            aborted = true
+            return nil, "image too large"
+        end
+        table.insert(chunks, chunk)
+        return 1
+    end
+
+    local is_https = url:match("^https://") ~= nil
+    local client = is_https and https or http
+    http.TIMEOUT = TIMEOUT_SEC
+
+    local req_opts = {
+        url = url,
+        method = "GET",
+        headers = headers,
+        sink = boundedSink,
+        redirect = false,
+    }
+    if is_https then
+        req_opts.protocol = "any"
+        req_opts.verify = "none"
+    end
+
+    local ok, code, resp_headers = client.request(req_opts)
+    if aborted or not ok then
+        return nil
+    end
+
+    local num_code = tonumber(code) or 0
+    if (num_code == 301 or num_code == 302 or num_code == 303 or num_code == 307 or num_code == 308)
+        and resp_headers and resp_headers.location then
+        local next_url = resolveUrl(resp_headers.location, cfg, active_base_url)
+        if next_url then
+            return fetchBytes(next_url, cfg, active_base_url, depth + 1)
+        end
+        return nil
+    end
+
+    if num_code < 200 or num_code >= 300 then
+        return nil
+    end
+
+    if total < MIN_BYTES then
+        return nil
+    end
+
+    return table.concat(chunks)
+end
+
+-- Download a single image into cache if not already present; returns local filename or nil.
+function ImgCache.ensureCached(raw_url, cfg, active_base_url, allow_network)
+    local url = resolveUrl(raw_url, cfg, active_base_url)
+    if not url then return nil end
+
+    local hash = hashUrl(url)
+    local existing = findExistingFile(hash)
+    if existing then
+        return existing
+    end
+
+    if not allow_network then
+        return nil
+    end
+
+    local data = fetchBytes(url, cfg, active_base_url, 0)
+    if not data then
+        return nil
+    end
+
+    local ext = detectImageExt(data)
+    if not ext then
+        logger.dbg("KO Reeder ImgCache: skipped non-image payload for", url)
+        return nil
+    end
+
+    local filename = hash .. ext
+    local full_path = ImgCache.getCacheDir() .. "/" .. filename
+    local tmp_path = full_path .. ".tmp"
+
+    local f = io.open(tmp_path, "wb")
+    if not f then return nil end
+    f:write(data)
+    f:close()
+    os.rename(tmp_path, full_path)
+
+    return filename
+end
+
+local function extractImgSrc(tag)
+    local src = tag:match('[%s]src%s*=%s*"([^"]+)"')
+        or tag:match("[%s]src%s*=%s*'([^']+)'")
+        or tag:match('[%s]data%-src%s*=%s*"([^"]+)"')
+        or tag:match("[%s]data%-src%s*=%s*'([^']+)'")
+        or tag:match('[%s]data%-original%s*=%s*"([^"]+)"')
+    return src
+end
+
+-- Rewrite <img> tags in article HTML to local cached filenames.
+-- When allow_network is false, only already-cached images are kept and uncached
+-- remote images are cleanly omitted so offline e-ink rendering never breaks.
+function ImgCache.prepareHtml(html, cfg, opts)
+    if not html or html == "" then return "" end
+    opts = opts or {}
+    local allow_network = opts.allow_network == true
+    local max_images = opts.max_images or 16
+    local active_base_url = opts.active_base_url
+    local fetched = 0
+
+    local rewritten = html:gsub("<img%s+[^>]+>", function(tag)
+        local src = extractImgSrc(tag)
+        if not src then
+            return ""
+        end
+        if src:match("^data:image/") then
+            return tag
+        end
+        local can_net = allow_network and (fetched < max_images)
+        local filename = ImgCache.ensureCached(src, cfg, active_base_url, can_net)
+        if filename then
+            if can_net then fetched = fetched + 1 end
+            return '<img src="' .. filename .. '"/>'
+        end
+        return ""
+    end)
+
+    return rewritten
+end
+
+-- Prefetch images for the newest unread entries during sync.
+function ImgCache.prefetchEntries(entries, cfg, active_base_url)
+    if not cfg or not cfg.show_images or not cfg.cache_images_on_sync then
+        return 0
+    end
+    local max_entries = tonumber(cfg.image_cache_entries) or 20
+    local max_per_entry = 6
+    local seen_entries = 0
+    local cached_count = 0
+
+    for _, e in ipairs(entries or {}) do
+        if seen_entries >= max_entries then break end
+        if e.status ~= "read" and e.content and e.content:find("<img", 1, true) then
+            seen_entries = seen_entries + 1
+            local per_entry = 0
+            for tag in e.content:gmatch("<img%s+[^>]+>") do
+                if per_entry >= max_per_entry then break end
+                local src = extractImgSrc(tag)
+                if src and not src:match("^data:") then
+                    local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
+                    if fn then
+                        per_entry = per_entry + 1
+                        cached_count = cached_count + 1
+                    end
+                end
+            end
+        end
+    end
+    return cached_count
+end
+
+-- Remove images older than max_age_days and trim oldest if exceeding max_total_mb.
+function ImgCache.prune(max_age_days, max_total_mb)
+    max_age_days = tonumber(max_age_days) or 7
+    max_total_mb = tonumber(max_total_mb) or 40
+    local max_age_sec = max_age_days * 86400
+    local max_total_bytes = max_total_mb * 1024 * 1024
+    local now = os.time()
+    local dir = ImgCache.getCacheDir()
+
+    local files = {}
+    local total_bytes = 0
+
+    for name in lfs.dir(dir) do
+        if name ~= "." and name ~= ".." then
+            local path = dir .. "/" .. name
+            local attr = lfs.attributes(path)
+            if attr and attr.mode == "file" then
+                if name:match("%.tmp$") or (now - (attr.modification or 0) > max_age_sec) then
+                    os.remove(path)
+                else
+                    total_bytes = total_bytes + (attr.size or 0)
+                    table.insert(files, {
+                        path = path,
+                        size = attr.size or 0,
+                        mtime = attr.modification or 0,
+                    })
+                end
+            end
+        end
+    end
+
+    if total_bytes > max_total_bytes then
+        table.sort(files, function(a, b) return a.mtime < b.mtime end)
+        for _, f in ipairs(files) do
+            if total_bytes <= max_total_bytes then break end
+            os.remove(f.path)
+            total_bytes = total_bytes - f.size
+        end
+    end
+end
+
+function ImgCache.getStats()
+    local dir = ImgCache.getCacheDir()
+    local count = 0
+    local bytes = 0
+    for name in lfs.dir(dir) do
+        if name ~= "." and name ~= ".." then
+            local attr = lfs.attributes(dir .. "/" .. name)
+            if attr and attr.mode == "file" then
+                count = count + 1
+                bytes = bytes + (attr.size or 0)
+            end
+        end
+    end
+    return count, bytes
+end
+
+function ImgCache.clearAll()
+    local dir = ImgCache.getCacheDir()
+    local removed = 0
+    for name in lfs.dir(dir) do
+        if name ~= "." and name ~= ".." then
+            if os.remove(dir .. "/" .. name) then
+                removed = removed + 1
+            end
+        end
+    end
+    return removed
+end
+
+return ImgCache

@@ -12,6 +12,7 @@ Fetching dozens of RSS feeds directly on an older e-ink device (like a Kindle Vo
 - **Smart Wi-Fi Handling**: Uses KOReader's `NetworkMgr:runWhenOnline` so slow e-ink Wi-Fi chips never race ahead and fail.
 - **Reeder-Style Folder Hierarchy**: Start from a clean Home screen with Smart Views (`Unread`, `Starred`, `All Cached`) and Miniflux Folders/Categories; tap a folder to read, long-press to browse individual feeds or mark read.
 - **Minimalist E-Ink Article List**: Strict left-aligned titles (bold black = unread, muted gray = read), optional 1-line summary excerpt, and hardware page-turn button support (`RPgFwd`/`RPgBack`/`LPgFwd`/`LPgBack`).
+- **Offline Image Cache + LRU Cleanup**: Automatically prefetches images for recent unread articles into local disk cache (`2 MB` per-image cap, magic-byte validation, 7-day / `40 MB` auto-pruning) and renders via `ScrollHtmlWidget`'s `html_resource_directory` so images work smoothly offline. Works seamlessly with Miniflux `MEDIA_PROXY_MODE=all`.
 - **On-Demand Full-Text**: Tap `Full` in the article reader to invoke Miniflux's server-side Readability extractor (`GET /v1/entries/:id/fetch-content`).
 - **Primary + Fallback URL**: Configure your own server on-device — automatically tries your primary URL first (e.g. `http://192.168.1.10:8080`) and falls back to a remote/Tailscale URL (e.g. `http://100.x.y.z:8080`).
 

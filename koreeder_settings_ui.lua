@@ -9,8 +9,9 @@ local SpinWidget       = require("ui/widget/spinwidget")
 local UIManager        = require("ui/uimanager")
 local _                = require("gettext")
 
-local Config = require("koreeder_config")
-local API    = require("koreeder_api")
+local Config   = require("koreeder_config")
+local API      = require("koreeder_api")
+local ImgCache = require("koreeder_imgcache")
 
 local SettingsUI = {}
 
@@ -93,6 +94,8 @@ end
 
 function SettingsUI.showMenu(on_changed)
     local cfg = Config.load()
+    local img_count, img_bytes = ImgCache.getStats()
+    local img_mb = img_bytes / (1024 * 1024)
     local dialog
     local function reopen()
         UIManager:close(dialog)
@@ -193,6 +196,22 @@ function SettingsUI.showMenu(on_changed)
                             end,
                         }
                         UIManager:show(spin)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Cache Images on Sync: ") .. (cfg.cache_images_on_sync and _("On") or _("Off")),
+                    callback = function()
+                        Config.set("cache_images_on_sync", not cfg.cache_images_on_sync)
+                        reopen()
+                    end,
+                },
+                {
+                    text = string.format(_("Clear Cache (%d · %.1f MB)"), img_count, img_mb),
+                    callback = function()
+                        ImgCache.clearAll()
+                        reopen()
                     end,
                 },
             },
