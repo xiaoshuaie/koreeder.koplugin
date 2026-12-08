@@ -5,6 +5,7 @@
 local Blitbuffer      = require("ffi/blitbuffer")
 local Button          = require("ui/widget/button")
 local ButtonDialog    = require("ui/widget/buttondialog")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device          = require("device")
 local Font            = require("ui/font")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -354,11 +355,8 @@ function ReederHome:_refreshView()
         local empty_msg = Config.isConfigured(self.cfg)
             and _("No folders yet.\nTap Sync below to pull feeds from Miniflux.")
             or  _("Miniflux server not configured.\nTap ☰ at top-left → Server Settings to connect.")
-        table.insert(list, FrameContainer:new{
-            width = w,
-            height = empty_h,
-            bordersize = 0,
-            padding = Screen:scaleBySize(32),
+        table.insert(list, CenterContainer:new{
+            dimen = Geom:new{ w = w, h = empty_h },
             TextBoxWidget:new{
                 text = empty_msg,
                 face = Font:getFace("infofont", 18),

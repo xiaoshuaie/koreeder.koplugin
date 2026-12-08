@@ -5,6 +5,7 @@
 local Blitbuffer      = require("ffi/blitbuffer")
 local Button          = require("ui/widget/button")
 local ButtonDialog    = require("ui/widget/buttondialog")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device          = require("device")
 local Font            = require("ui/font")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -325,11 +326,8 @@ function FeedList:_refreshView()
     local end_idx = math.min(#filtered, start_idx + items_per_page - 1)
 
     if #filtered == 0 then
-        table.insert(rows, FrameContainer:new{
-            width = w,
-            height = list_h,
-            bordersize = 0,
-            padding = Screen:scaleBySize(32),
+        table.insert(rows, CenterContainer:new{
+            dimen = Geom:new{ w = w, h = list_h },
             TextBoxWidget:new{
                 text = _("No articles here.\nTap Sync at the bottom to pull unread articles from Miniflux."),
                 face = Font:getFace("infofont", 18),

@@ -290,6 +290,7 @@ package.preload["ui/widget/scrollhtmlwidget"] = function() return ScrollHtmlWidg
 local WIDGET_MODS = {
     "ui/widget/button",
     "ui/widget/buttondialog",
+    "ui/widget/container/centercontainer",
     "ui/widget/container/framecontainer",
     "ui/widget/container/inputcontainer",
     "ui/widget/container/widgetcontainer",

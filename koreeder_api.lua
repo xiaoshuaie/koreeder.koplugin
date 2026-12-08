@@ -12,7 +12,17 @@ local logger = require("logger")
 
 local API = {}
 
-local TIMEOUT_SEC = 10
+local TIMEOUT_SEC     = 10
+local LAN_TIMEOUT_SEC = 3
+
+local function isPrivateLanUrl(url)
+    if not url then return false end
+    return url:match("^https?://10%.") ~= nil
+        or url:match("^https?://192%.168%.") ~= nil
+        or url:match("^https?://172%.1[6-9]%.") ~= nil
+        or url:match("^https?://172%.2%d%.") ~= nil
+        or url:match("^https?://172%.3[01]%.") ~= nil
+end
 
 local function trimSlash(url)
     if not url then return "" end
@@ -55,7 +65,7 @@ local function rawRequest(base_url, method, path, cfg, body_tbl)
 
     local is_https = full_url:match("^https://") ~= nil
     local client = is_https and https or http
-    http.TIMEOUT = TIMEOUT_SEC
+    http.TIMEOUT = isPrivateLanUrl(base_url) and LAN_TIMEOUT_SEC or TIMEOUT_SEC
     if is_https then
         req_opts.protocol = "any"
         req_opts.verify = "none"
@@ -86,15 +96,23 @@ local function rawRequest(base_url, method, path, cfg, body_tbl)
     return decoded, nil
 end
 
--- Try primary server_url first, then fallback_url if configured.
+-- Try last working URL first (avoids repeated LAN timeouts while away from home),
+-- then primary server_url, then fallback_url.
 local function request(cfg, method, path, body_tbl)
     local urls = {}
-    if cfg.server_url and cfg.server_url ~= "" then
-        table.insert(urls, cfg.server_url)
+    local seen = {}
+    local function addUrl(u)
+        local clean = trimSlash(u)
+        if clean ~= "" and not seen[clean] then
+            seen[clean] = true
+            table.insert(urls, clean)
+        end
     end
-    if cfg.fallback_url and cfg.fallback_url ~= "" and cfg.fallback_url ~= cfg.server_url then
-        table.insert(urls, cfg.fallback_url)
+    if API.last_active_url then
+        addUrl(API.last_active_url)
     end
+    addUrl(cfg.server_url)
+    addUrl(cfg.fallback_url)
     if #urls == 0 then
         return nil, "No server URL configured"
     end
