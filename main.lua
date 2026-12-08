@@ -13,6 +13,12 @@ local KOReeder = WidgetContainer:extend{
 function KOReeder:init()
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
+    -- Register in active_widgets so QuickMenu / Dispatcher events ("OpenKOReeder")
+    -- still reach KO Reeder even when simpleui homescreen or another overlay is on top
+    -- (e.g. right after Kindle wakes from sleep).
+    if self.ui and self.ui.active_widgets then
+        table.insert(self.ui.active_widgets, self)
+    end
 end
 
 function KOReeder:onDispatcherRegisterActions()
@@ -39,6 +45,7 @@ function KOReeder:onOpenKOReeder()
             page           = resume.page,
         })
     end
+    return true
 end
 
 function KOReeder:onCloseDocument()

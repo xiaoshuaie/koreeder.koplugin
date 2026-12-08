@@ -558,15 +558,19 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     SettingsUI.showServerDialog(function() end)
 end)
 
-test("main: onCloseDocument auto-reopens KO Reeder for ./koreeder/articles/ paths", function()
+test("main: registers in active_widgets & onCloseDocument auto-reopens KO Reeder", function()
     local KOReeder = require("main")
     local reopened = false
+    local active_widgets = {}
     local plugin = KOReeder:new{
         ui = {
             menu = { registerToMainMenu = function() end },
+            active_widgets = active_widgets,
             document = { file = "./koreeder/articles/article_379.html" },
         },
     }
+    assertEq(active_widgets[1], plugin, "registered in ui.active_widgets for post-sleep/simpleui QuickMenu")
+    assertEq(plugin:onOpenKOReeder(), true, "onOpenKOReeder returns true")
     plugin.onOpenKOReeder = function() reopened = true end
     plugin:onCloseDocument()
     assertEq(reopened, true, "auto-reopened KO Reeder for relative ./koreeder/articles/ path")
