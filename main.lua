@@ -1,0 +1,42 @@
+-- KO Reeder: Minimalist Reeder-style Miniflux RSS client for KOReader
+
+local Dispatcher      = require("dispatcher")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local UIManager       = require("ui/uimanager")
+local _               = require("gettext")
+
+local KOReeder = WidgetContainer:extend{
+    name = "koreeder",
+    is_doc_only = false,
+}
+
+function KOReeder:init()
+    self.ui.menu:registerToMainMenu(self)
+    self:onDispatcherRegisterActions()
+end
+
+function KOReeder:onDispatcherRegisterActions()
+    Dispatcher:registerAction("open_koreeder", {
+        category = "none",
+        event = "OpenKOReeder",
+        title = _("KO Reeder (Miniflux)"),
+        general = true,
+    })
+end
+
+function KOReeder:onOpenKOReeder()
+    local ReederHome = require("koreeder_home")
+    UIManager:show(ReederHome:new{})
+end
+
+function KOReeder:addToMainMenu(menu_items)
+    menu_items.koreeder = {
+        text = _("KO Reeder"),
+        sorting_hint = "search",
+        callback = function()
+            self:onOpenKOReeder()
+        end,
+    }
+end
+
+return KOReeder

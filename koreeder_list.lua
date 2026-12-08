@@ -1,0 +1,653 @@
+-- KO Reeder: Reeder-style Minimalist Paginated Feed List
+-- Text-first e-ink layout, zero thumbnail overhead, offline-first cache,
+-- smart Wi-Fi sync via NetworkMgr:runWhenOnline, and Kindle Voyage key support.
+
+local Blitbuffer      = require("ffi/blitbuffer")
+local Button          = require("ui/widget/button")
+local ButtonDialog    = require("ui/widget/buttondialog")
+local Device          = require("device")
+local Font            = require("ui/font")
+local FrameContainer  = require("ui/widget/container/framecontainer")
+local Geom            = require("ui/geometry")
+local GestureRange    = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local InfoMessage     = require("ui/widget/infomessage")
+local InputContainer  = require("ui/widget/container/inputcontainer")
+local LineWidget      = require("ui/widget/linewidget")
+local Menu            = require("ui/widget/menu")
+local NetworkMgr      = require("ui/network/manager")
+local Notification    = require("ui/widget/notification")
+local Screen          = require("device").screen
+local TextBoxWidget   = require("ui/widget/textboxwidget")
+local TextWidget      = require("ui/widget/textwidget")
+local TitleBar        = require("ui/widget/titlebar")
+local UIManager       = require("ui/uimanager")
+local VerticalGroup   = require("ui/widget/verticalgroup")
+local VerticalSpan    = require("ui/widget/verticalspan")
+local _               = require("gettext")
+
+local Config        = require("koreeder_config")
+local API           = require("koreeder_api")
+local Store         = require("koreeder_store")
+local ArticleReader = require("koreeder_reader")
+local SettingsUI    = require("koreeder_settings_ui")
+
+-- Individual tappable article row
+local ArticleRow = InputContainer:extend{
+    entry        = nil,
+    show_excerpt = true,
+    width        = nil,
+    height       = nil,
+    on_tap       = nil,
+    on_hold      = nil,
+}
+
+local function shortDate(iso)
+    if not iso or iso == "" then return "" end
+    local m, d, H, M = iso:match("^%d%d%d%d-(%d%d)-(%d%d)T(%d%d):(%d%d)")
+    if m then return string.format("%s-%s %s:%s", m, d, H, M) end
+    return iso:sub(1, 10)
+end
+
+function ArticleRow:init()
+    self.dimen = Geom:new{ w = self.width, h = self.height }
+    self.ges_events = {
+        Tap = {
+            GestureRange:new{ ges = "tap", range = self.dimen },
+        },
+        Hold = {
+            GestureRange:new{ ges = "hold", range = self.dimen },
+        },
+    }
+
+    local is_unread = (self.entry.status ~= "read")
+    local pad_x = Screen:scaleBySize(14)
+    local pad_y = Screen:scaleBySize(8)
+    local inner_w = self.width - pad_x * 2
+
+    local title_face = is_unread and Font:getFace("smallinfofontbold", 19)
+                                  or Font:getFace("smallinfofont", 18)
+    local title_fg   = is_unread and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY_5
+
+    local excerpt_text = ""
+    if self.show_excerpt then
+        excerpt_text = self.entry.excerpt
+        if not excerpt_text or excerpt_text == "" then
+            excerpt_text = Store.makeExcerpt(self.entry.content, 180)
+            self.entry.excerpt = excerpt_text
+        end
+    end
+    local has_excerpt = self.show_excerpt and excerpt_text ~= ""
+
+    local title_max_h = math.floor(self.height * (has_excerpt and 0.44 or 0.58))
+    local title_widget = TextBoxWidget:new{
+        text = self.entry.title or "(Untitled)",
+        face = title_face,
+        fgcolor = title_fg,
+        width = inner_w,
+        height = title_max_h,
+        height_overflow_show_ellipsis = true,
+    }
+
+    local meta_parts = {}
+    if self.entry.feed_title and self.entry.feed_title ~= "" then
+        table.insert(meta_parts, self.entry.feed_title)
+    end
+    local dt = shortDate(self.entry.published_at)
+    if dt ~= "" then
+        table.insert(meta_parts, dt)
+    end
+    if self.entry.starred then
+        table.insert(meta_parts, "★")
+    end
+    local meta_str = table.concat(meta_parts, " · ")
+    local meta_widget = TextWidget:new{
+        text = meta_str,
+        face = Font:getFace("xx_smallinfofont", 13),
+        fgcolor = Blitbuffer.COLOR_GRAY_5,
+        max_width = inner_w,
+    }
+
+    local content_group = VerticalGroup:new{
+        align = "left",
+        title_widget,
+    }
+    if has_excerpt then
+        table.insert(content_group, VerticalSpan:new{ width = Screen:scaleBySize(3) })
+        table.insert(content_group, TextWidget:new{
+            text = excerpt_text,
+            face = Font:getFace("xx_smallinfofont", 15),
+            fgcolor = is_unread and Blitbuffer.COLOR_GRAY_3 or Blitbuffer.COLOR_GRAY_5,
+            max_width = inner_w,
+        })
+    end
+    table.insert(content_group, VerticalSpan:new{ width = Screen:scaleBySize(4) })
+    table.insert(content_group, meta_widget)
+
+    self[1] = FrameContainer:new{
+        width = self.width,
+        height = self.height,
+        bordersize = 0,
+        padding_left = pad_x,
+        padding_right = pad_x,
+        padding_top = pad_y,
+        padding_bottom = pad_y,
+        background = Blitbuffer.COLOR_WHITE,
+        content_group,
+    }
+end
+
+function ArticleRow:onTap()
+    if self.on_tap then self.on_tap(self.entry) end
+    return true
+end
+
+function ArticleRow:onHold()
+    if self.on_hold then self.on_hold(self.entry) end
+    return true
+end
+
+-- Main Reeder Article List Screen
+local FeedList = InputContainer:extend{
+    filter_mode           = "unread", -- "unread" | "starred" | "all" | "category" | "feed"
+    filter_category_title = nil,
+    filter_feed_id        = nil,
+    filter_feed_title     = nil,
+    state                 = nil,      -- optional shared state from Home
+    on_update             = nil,      -- callback when read/star/sync mutates state
+    page                  = 1,
+}
+
+function FeedList:init()
+    self.cfg = Config.load()
+    self.state = self.state or Store.load()
+    self.dimen = Geom:new{
+        x = 0, y = 0,
+        w = Screen:getWidth(),
+        h = Screen:getHeight(),
+    }
+
+    if Device:hasKeys() then
+        self.key_events = {
+            NextPage = { { "RPgFwd", "LPgFwd", "Right" } },
+            PrevPage = { { "RPgBack", "LPgBack", "Left" } },
+            Close    = { { "Back" } },
+        }
+    end
+
+    self.ges_events = {
+        Swipe = {
+            GestureRange:new{ ges = "swipe", range = self.dimen },
+        },
+    }
+
+    self:_refreshView()
+
+    -- First-run helper: open server settings if unconfigured
+    if not Config.isConfigured(self.cfg) then
+        UIManager:nextTick(function()
+            SettingsUI.showServerDialog(function(new_cfg)
+                self.cfg = new_cfg
+                self:syncNow()
+            end)
+        end)
+    end
+end
+
+function FeedList:_notifyParent()
+    if self.on_update then
+        self.on_update()
+    end
+end
+
+function FeedList:_getFilteredEntries()
+    local out = {}
+    for _, e in ipairs(self.state.entries or {}) do
+        if self.filter_mode == "unread" then
+            if e.status ~= "read" then table.insert(out, e) end
+        elseif self.filter_mode == "starred" then
+            if e.starred then table.insert(out, e) end
+        elseif self.filter_mode == "category" then
+            local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+            if cat == self.filter_category_title and e.status ~= "read" then
+                table.insert(out, e)
+            end
+        elseif self.filter_mode == "feed" then
+            if e.feed_id == self.filter_feed_id then table.insert(out, e) end
+        else
+            table.insert(out, e)
+        end
+    end
+    return out
+end
+
+function FeedList:_getTitle()
+    if self.filter_mode == "unread" then
+        return _("Unread")
+    elseif self.filter_mode == "starred" then
+        return _("Starred")
+    elseif self.filter_mode == "all" then
+        return _("All Cached")
+    elseif self.filter_mode == "category" then
+        return self.filter_category_title or _("Folder")
+    elseif self.filter_mode == "feed" then
+        return self.filter_feed_title or _("Feed")
+    end
+    return "KO Reeder"
+end
+
+function FeedList:_getSubtitle(count)
+    local pending = Store.countPending(self.state)
+    if pending > 0 then
+        return string.format("%d · %d pending", count, pending)
+    end
+    return string.format("%d", count)
+end
+
+function FeedList:_refreshView()
+    local w = Screen:getWidth()
+    local h = Screen:getHeight()
+    local items_per_page = tonumber(self.cfg.items_per_page) or 6
+
+    local filtered = self:_getFilteredEntries()
+    local total_pages = math.max(1, math.ceil(#filtered / items_per_page))
+    if self.page > total_pages then self.page = total_pages end
+    if self.page < 1 then self.page = 1 end
+
+    local title_bar = TitleBar:new{
+        width = w,
+        title = self:_getTitle(),
+        subtitle = self:_getSubtitle(#filtered),
+        title_shrink_font_to_fit = true,
+        left_icon = "appbar.menu",
+        left_icon_tap_callback = function() self:showMainMenu() end,
+        close_callback = function() UIManager:close(self) end,
+    }
+
+    local btn_w = math.floor(w / 4)
+    local footer_bar = HorizontalGroup:new{
+        Button:new{
+            text = "‹ " .. _("Prev"),
+            width = btn_w,
+            bordersize = 0,
+            enabled = self.page > 1,
+            callback = function() self:onPrevPage() end,
+        },
+        Button:new{
+            text = string.format("%d / %d", self.page, total_pages),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:showFilterMenu() end,
+        },
+        Button:new{
+            text = _("Sync"),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:syncNow() end,
+        },
+        Button:new{
+            text = _("Next") .. " ›",
+            width = w - btn_w * 3,
+            bordersize = 0,
+            enabled = self.page < total_pages,
+            callback = function() self:onNextPage() end,
+        },
+    }
+
+    local sep_h = Screen:scaleBySize(1)
+    local footer_h = footer_bar:getSize().h + Screen:scaleBySize(10)
+    local list_h = h - title_bar:getHeight() - footer_h - sep_h
+    local row_h = math.floor((list_h - sep_h * items_per_page) / items_per_page)
+
+    local rows = VerticalGroup:new{ align = "left" }
+    local start_idx = (self.page - 1) * items_per_page + 1
+    local end_idx = math.min(#filtered, start_idx + items_per_page - 1)
+
+    if #filtered == 0 then
+        table.insert(rows, FrameContainer:new{
+            width = w,
+            height = list_h,
+            bordersize = 0,
+            padding = Screen:scaleBySize(32),
+            TextBoxWidget:new{
+                text = _("No articles here.\nTap Sync at the bottom to pull unread articles from Miniflux."),
+                face = Font:getFace("infofont", 18),
+                width = w - Screen:scaleBySize(64),
+                alignment = "center",
+            },
+        })
+    else
+        for idx = start_idx, end_idx do
+            local entry = filtered[idx]
+            local captured_idx = idx
+            table.insert(rows, ArticleRow:new{
+                entry = entry,
+                show_excerpt = self.cfg.show_excerpt ~= false,
+                width = w,
+                height = row_h,
+                on_tap = function()
+                    self:openArticle(filtered, captured_idx)
+                end,
+                on_hold = function(e)
+                    self:showArticleActions(e)
+                end,
+            })
+            table.insert(rows, LineWidget:new{
+                dimen = Geom:new{ w = w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY_E,
+            })
+        end
+        local used_h = (end_idx - start_idx + 1) * (row_h + sep_h)
+        if list_h > used_h then
+            table.insert(rows, VerticalSpan:new{ width = list_h - used_h })
+        end
+    end
+
+    self[1] = FrameContainer:new{
+        width = w,
+        height = h,
+        padding = 0,
+        margin = 0,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            align = "center",
+            title_bar,
+            rows,
+            LineWidget:new{
+                dimen = Geom:new{ w = w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY,
+            },
+            FrameContainer:new{
+                bordersize = 0,
+                padding_top = Screen:scaleBySize(4),
+                padding_bottom = Screen:scaleBySize(4),
+                footer_bar,
+            },
+        },
+    }
+    UIManager:setDirty(self, "ui")
+end
+
+function FeedList:openArticle(filtered_list, idx)
+    local reader = ArticleReader:new{
+        entries = filtered_list,
+        index = idx,
+        state = self.state,
+        on_update = function()
+            self:_refreshView()
+            self:_notifyParent()
+        end,
+    }
+    UIManager:show(reader)
+end
+
+function FeedList:showArticleActions(entry)
+    local dialog
+    dialog = ButtonDialog:new{
+        title = entry.title,
+        buttons = {
+            {
+                {
+                    text = (entry.status == "read") and _("Mark as Unread") or _("Mark as Read"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        local next_st = (entry.status == "read") and "unread" or "read"
+                        Store.setEntryStatus(self.state, entry.id, next_st)
+                        self:_refreshView()
+                        self:_notifyParent()
+                    end,
+                },
+            },
+            {
+                {
+                    text = entry.starred and _("Unstar") or _("Star"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        Store.toggleEntryStar(self.state, entry.id)
+                        self:_refreshView()
+                        self:_notifyParent()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function FeedList:showFilterMenu()
+    local dialog
+    dialog = ButtonDialog:new{
+        title = _("Filter View"),
+        buttons = {
+            {
+                {
+                    text = _("Unread"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self.filter_mode = "unread"
+                        self.page = 1
+                        self:_refreshView()
+                    end,
+                },
+                {
+                    text = _("Starred"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self.filter_mode = "starred"
+                        self.page = 1
+                        self:_refreshView()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("By Feed…"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showFeedPicker()
+                    end,
+                },
+                {
+                    text = _("All Cached"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self.filter_mode = "all"
+                        self.page = 1
+                        self:_refreshView()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function FeedList:showFeedPicker()
+    local items = {}
+    for _, f in ipairs(self.state.feeds or {}) do
+        local unread_cnt = 0
+        for _, e in ipairs(self.state.entries or {}) do
+            if e.feed_id == f.id and e.status ~= "read" then
+                unread_cnt = unread_cnt + 1
+            end
+        end
+        table.insert(items, {
+            text = f.title,
+            mandatory = tostring(unread_cnt),
+            feed_id = f.id,
+            feed_title = f.title,
+        })
+    end
+    local picker
+    picker = Menu:new{
+        title = _("Select Feed"),
+        item_table = items,
+        onMenuSelect = function(_, item)
+            UIManager:close(picker)
+            self.filter_mode = "feed"
+            self.filter_feed_id = item.feed_id
+            self.filter_feed_title = item.feed_title
+            self.page = 1
+            self:_refreshView()
+        end,
+    }
+    UIManager:show(picker)
+end
+
+function FeedList:showMainMenu()
+    local dialog
+    dialog = ButtonDialog:new{
+        title = _("KO Reeder"),
+        buttons = {
+            {
+                {
+                    text = _("Sync with Miniflux Now"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:syncNow()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Filter (Unread / Starred / Feed)"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showFilterMenu()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Mark Current Page as Read"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:markCurrentPageRead()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Trigger Server Refresh"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:triggerServerRefresh()
+                    end,
+                },
+                {
+                    text = _("Settings"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        SettingsUI.showMenu(function()
+                            self.cfg = Config.load()
+                            self:_refreshView()
+                        end)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function FeedList:markCurrentPageRead()
+    local items_per_page = tonumber(self.cfg.items_per_page) or 6
+    local filtered = self:_getFilteredEntries()
+    local start_idx = (self.page - 1) * items_per_page + 1
+    local end_idx = math.min(#filtered, start_idx + items_per_page - 1)
+    for idx = start_idx, end_idx do
+        if filtered[idx].status ~= "read" then
+            Store.setEntryStatus(self.state, filtered[idx].id, "read")
+        end
+    end
+    self:_refreshView()
+    self:_notifyParent()
+    UIManager:show(Notification:new{ text = _("Page marked as read") })
+end
+
+function FeedList:syncNow()
+    self.cfg = Config.load()
+    if not Config.isConfigured(self.cfg) then
+        SettingsUI.showServerDialog(function(new_cfg)
+            self.cfg = new_cfg
+            self:syncNow()
+        end)
+        return
+    end
+
+    NetworkMgr:runWhenOnline(function()
+        local msg = InfoMessage:new{ text = _("Syncing with Miniflux…") }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+
+        local ok, err = Store.sync(self.state, API, self.cfg)
+        UIManager:close(msg)
+
+        if ok then
+            self.page = 1
+            self:_refreshView()
+            self:_notifyParent()
+            UIManager:show(Notification:new{
+                text = string.format(_("Synced %d entries"), #(self.state.entries or {})),
+            })
+        else
+            UIManager:show(InfoMessage:new{
+                text = _("Sync failed:\n") .. tostring(err),
+            })
+        end
+    end)
+end
+
+function FeedList:triggerServerRefresh()
+    self.cfg = Config.load()
+    NetworkMgr:runWhenOnline(function()
+        local _, err = API.refreshAllFeeds(self.cfg)
+        if err then
+            UIManager:show(InfoMessage:new{ text = _("Refresh failed: ") .. tostring(err) })
+        else
+            UIManager:show(Notification:new{ text = _("Miniflux background refresh triggered") })
+        end
+    end)
+end
+
+function FeedList:onNextPage()
+    local items_per_page = tonumber(self.cfg.items_per_page) or 6
+    local filtered = self:_getFilteredEntries()
+    local total_pages = math.max(1, math.ceil(#filtered / items_per_page))
+    if self.page < total_pages then
+        self.page = self.page + 1
+        self:_refreshView()
+    end
+    return true
+end
+
+function FeedList:onPrevPage()
+    if self.page > 1 then
+        self.page = self.page - 1
+        self:_refreshView()
+    end
+    return true
+end
+
+function FeedList:onSwipe(_, ges)
+    if ges.direction == "west" then
+        return self:onNextPage()
+    elseif ges.direction == "east" then
+        return self:onPrevPage()
+    end
+    return false
+end
+
+function FeedList:onClose()
+    UIManager:close(self)
+    return true
+end
+
+return FeedList

@@ -1,0 +1,618 @@
+-- KO Reeder: Reeder-style Level-1 Home (Smart Views + Folders)
+-- Clean, minimal e-ink navigation: tap a folder to read its articles,
+-- long-press a folder to browse its feeds or mark it read.
+
+local Blitbuffer      = require("ffi/blitbuffer")
+local Button          = require("ui/widget/button")
+local ButtonDialog    = require("ui/widget/buttondialog")
+local Device          = require("device")
+local Font            = require("ui/font")
+local FrameContainer  = require("ui/widget/container/framecontainer")
+local Geom            = require("ui/geometry")
+local GestureRange    = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan  = require("ui/widget/horizontalspan")
+local InfoMessage     = require("ui/widget/infomessage")
+local InputContainer  = require("ui/widget/container/inputcontainer")
+local LineWidget      = require("ui/widget/linewidget")
+local Menu            = require("ui/widget/menu")
+local NetworkMgr      = require("ui/network/manager")
+local Notification    = require("ui/widget/notification")
+local Screen          = require("device").screen
+local TextBoxWidget   = require("ui/widget/textboxwidget")
+local TextWidget      = require("ui/widget/textwidget")
+local TitleBar        = require("ui/widget/titlebar")
+local UIManager       = require("ui/uimanager")
+local VerticalGroup   = require("ui/widget/verticalgroup")
+local VerticalSpan    = require("ui/widget/verticalspan")
+local _               = require("gettext")
+
+local Config     = require("koreeder_config")
+local API        = require("koreeder_api")
+local Store      = require("koreeder_store")
+local FeedList   = require("koreeder_list")
+local SettingsUI = require("koreeder_settings_ui")
+
+-- Single minimalist navigation row: [Label                    12]
+local NavRow = InputContainer:extend{
+    label   = "",
+    count   = 0,
+    bold    = false,
+    width   = nil,
+    height  = nil,
+    on_tap  = nil,
+    on_hold = nil,
+}
+
+function NavRow:init()
+    self.dimen = Geom:new{ w = self.width, h = self.height }
+    self.ges_events = {
+        Tap = {
+            GestureRange:new{ ges = "tap", range = self.dimen },
+        },
+        Hold = {
+            GestureRange:new{ ges = "hold", range = self.dimen },
+        },
+    }
+
+    local pad_x = Screen:scaleBySize(18)
+    local inner_w = self.width - pad_x * 2
+    local has_items = (tonumber(self.count) or 0) > 0
+
+    local count_text = has_items and tostring(self.count) or ""
+    local count_widget = TextWidget:new{
+        text = count_text,
+        face = Font:getFace(self.bold and "smallinfofontbold" or "smallinfofont", 17),
+        fgcolor = has_items and Blitbuffer.COLOR_GRAY_3 or Blitbuffer.COLOR_GRAY_6,
+    }
+    local count_w = count_widget:getSize().w
+    local gap = Screen:scaleBySize(12)
+
+    local label_face = (self.bold or has_items)
+        and Font:getFace("smallinfofontbold", 19)
+        or  Font:getFace("smallinfofont", 19)
+    local label_fg = (self.bold or has_items)
+        and Blitbuffer.COLOR_BLACK
+        or  Blitbuffer.COLOR_GRAY_5
+
+    local label_widget = TextWidget:new{
+        text = self.label,
+        face = label_face,
+        fgcolor = label_fg,
+        max_width = math.max(10, inner_w - count_w - gap),
+    }
+    local spacer_w = math.max(gap, inner_w - label_widget:getSize().w - count_w)
+
+    local row_content = HorizontalGroup:new{
+        align = "center",
+        label_widget,
+        HorizontalSpan:new{ width = spacer_w },
+        count_widget,
+    }
+
+    local pad_y = math.max(0, math.floor((self.height - row_content:getSize().h) / 2))
+
+    self[1] = FrameContainer:new{
+        width = self.width,
+        height = self.height,
+        bordersize = 0,
+        padding_left = pad_x,
+        padding_right = pad_x,
+        padding_top = pad_y,
+        padding_bottom = pad_y,
+        background = Blitbuffer.COLOR_WHITE,
+        row_content,
+    }
+end
+
+function NavRow:onTap()
+    if self.on_tap then self.on_tap() end
+    return true
+end
+
+function NavRow:onHold()
+    if self.on_hold then self.on_hold() end
+    return true
+end
+
+-- Level-1 Reeder Home Screen
+local ReederHome = InputContainer:extend{
+    page = 1,
+}
+
+function ReederHome:init()
+    self.cfg = Config.load()
+    self.state = Store.load()
+    self.dimen = Geom:new{
+        x = 0, y = 0,
+        w = Screen:getWidth(),
+        h = Screen:getHeight(),
+    }
+
+    if Device:hasKeys() then
+        self.key_events = {
+            NextPage = { { "RPgFwd", "LPgFwd", "Right" } },
+            PrevPage = { { "RPgBack", "LPgBack", "Left" } },
+            Close    = { { "Back" } },
+        }
+    end
+
+    self.ges_events = {
+        Swipe = {
+            GestureRange:new{ ges = "swipe", range = self.dimen },
+        },
+    }
+
+    self:_refreshView()
+
+    if not Config.isConfigured(self.cfg) then
+        UIManager:nextTick(function()
+            SettingsUI.showServerDialog(function(new_cfg)
+                self.cfg = new_cfg
+                self:syncNow()
+            end)
+        end)
+    end
+end
+
+function ReederHome:_computeStats()
+    local unread_total = 0
+    local starred_total = 0
+    local all_total = #(self.state.entries or {})
+    local cat_unread = {}
+    local cat_set = {}
+
+    for _, f in ipairs(self.state.feeds or {}) do
+        local cat = (f.category and f.category ~= "") and f.category or "Uncategorized"
+        cat_set[cat] = true
+    end
+
+    for _, e in ipairs(self.state.entries or {}) do
+        if e.starred then
+            starred_total = starred_total + 1
+        end
+        if e.status ~= "read" then
+            unread_total = unread_total + 1
+            local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+            cat_set[cat] = true
+            cat_unread[cat] = (cat_unread[cat] or 0) + 1
+        end
+    end
+
+    local folders = {}
+    for cat, _ in pairs(cat_set) do
+        table.insert(folders, {
+            title = cat,
+            unread = cat_unread[cat] or 0,
+        })
+    end
+    table.sort(folders, function(a, b)
+        return a.title:lower() < b.title:lower()
+    end)
+
+    return unread_total, starred_total, all_total, folders
+end
+
+function ReederHome:_refreshView()
+    local w = Screen:getWidth()
+    local h = Screen:getHeight()
+
+    local unread_total, starred_total, all_total, folders = self:_computeStats()
+    local pending = Store.countPending(self.state)
+    local subtitle = pending > 0
+        and string.format("%d unread · %d pending", unread_total, pending)
+        or  string.format("%d unread", unread_total)
+
+    local title_bar = TitleBar:new{
+        width = w,
+        title = "KO Reeder",
+        subtitle = subtitle,
+        left_icon = "appbar.menu",
+        left_icon_tap_callback = function() self:showMainMenu() end,
+        close_callback = function() UIManager:close(self) end,
+    }
+
+    local row_h = Screen:scaleBySize(56)
+    local sep_h = Screen:scaleBySize(1)
+    local sec_sep_h = Screen:scaleBySize(2)
+
+    local btn_w = math.floor(w / 4)
+    local dummy_footer = HorizontalGroup:new{
+        Button:new{ text = "‹", width = btn_w, bordersize = 0 },
+    }
+    local footer_h = dummy_footer:getSize().h + Screen:scaleBySize(10)
+    local body_h = h - title_bar:getHeight() - footer_h - sep_h
+
+    local smart_rows_count = 3
+    local smart_h = smart_rows_count * (row_h + sep_h) + sec_sep_h
+    local folder_area_h = math.max(row_h, body_h - smart_h)
+    self.folders_per_page = math.max(1, math.floor(folder_area_h / (row_h + sep_h)))
+
+    local total_pages = math.max(1, math.ceil(#folders / self.folders_per_page))
+    if self.page > total_pages then self.page = total_pages end
+    if self.page < 1 then self.page = 1 end
+
+    local footer_bar = HorizontalGroup:new{
+        Button:new{
+            text = "‹ " .. _("Prev"),
+            width = btn_w,
+            bordersize = 0,
+            enabled = self.page > 1,
+            callback = function() self:onPrevPage() end,
+        },
+        Button:new{
+            text = total_pages > 1
+                and string.format("%d / %d", self.page, total_pages)
+                or  _("Feeds"),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:showFeedPicker(nil) end,
+        },
+        Button:new{
+            text = _("Sync"),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:syncNow() end,
+        },
+        Button:new{
+            text = _("Next") .. " ›",
+            width = w - btn_w * 3,
+            bordersize = 0,
+            enabled = self.page < total_pages,
+            callback = function() self:onNextPage() end,
+        },
+    }
+
+    local list = VerticalGroup:new{ align = "left" }
+    local used_h = 0
+
+    local function addRow(opts)
+        table.insert(list, NavRow:new{
+            label   = opts.label,
+            count   = opts.count,
+            bold    = opts.bold,
+            width   = w,
+            height  = row_h,
+            on_tap  = opts.on_tap,
+            on_hold = opts.on_hold,
+        })
+        table.insert(list, LineWidget:new{
+            dimen = Geom:new{ w = w, h = sep_h },
+            background = Blitbuffer.COLOR_GRAY_E,
+        })
+        used_h = used_h + row_h + sep_h
+    end
+
+    -- Smart Views (Reeder top section)
+    addRow{
+        label = _("Unread"),
+        count = unread_total,
+        bold  = true,
+        on_tap = function() self:openList("unread") end,
+    }
+    addRow{
+        label = _("Starred"),
+        count = starred_total,
+        bold  = true,
+        on_tap = function() self:openList("starred") end,
+    }
+    addRow{
+        label = _("All Cached"),
+        count = all_total,
+        bold  = false,
+        on_tap = function() self:openList("all") end,
+    }
+
+    -- Section divider between Smart Views and Folders
+    table.insert(list, LineWidget:new{
+        dimen = Geom:new{ w = w, h = sec_sep_h },
+        background = Blitbuffer.COLOR_GRAY,
+    })
+    used_h = used_h + sec_sep_h
+
+    -- Folders section
+    if #folders == 0 then
+        local empty_h = math.max(0, body_h - used_h)
+        local empty_msg = Config.isConfigured(self.cfg)
+            and _("No folders yet.\nTap Sync below to pull feeds from Miniflux.")
+            or  _("Miniflux server not configured.\nTap ☰ at top-left → Server Settings to connect.")
+        table.insert(list, FrameContainer:new{
+            width = w,
+            height = empty_h,
+            bordersize = 0,
+            padding = Screen:scaleBySize(32),
+            TextBoxWidget:new{
+                text = empty_msg,
+                face = Font:getFace("infofont", 18),
+                width = w - Screen:scaleBySize(64),
+                alignment = "center",
+            },
+        })
+        used_h = body_h
+    else
+        local start_idx = (self.page - 1) * self.folders_per_page + 1
+        local end_idx = math.min(#folders, start_idx + self.folders_per_page - 1)
+        for i = start_idx, end_idx do
+            local folder = folders[i]
+            addRow{
+                label = folder.title,
+                count = folder.unread,
+                bold  = false,
+                on_tap = function()
+                    self:openList("category", { category_title = folder.title })
+                end,
+                on_hold = function()
+                    self:showFolderActions(folder.title)
+                end,
+            }
+        end
+    end
+
+    if body_h > used_h then
+        table.insert(list, VerticalSpan:new{ width = body_h - used_h })
+    end
+
+    self[1] = FrameContainer:new{
+        width = w,
+        height = h,
+        padding = 0,
+        margin = 0,
+        bordersize = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        VerticalGroup:new{
+            align = "center",
+            title_bar,
+            list,
+            LineWidget:new{
+                dimen = Geom:new{ w = w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY,
+            },
+            FrameContainer:new{
+                bordersize = 0,
+                padding_top = Screen:scaleBySize(4),
+                padding_bottom = Screen:scaleBySize(4),
+                footer_bar,
+            },
+        },
+    }
+    UIManager:setDirty(self, "ui")
+end
+
+function ReederHome:openList(mode, opts)
+    opts = opts or {}
+    local list_view = FeedList:new{
+        filter_mode           = mode,
+        filter_category_title = opts.category_title,
+        filter_feed_id        = opts.feed_id,
+        filter_feed_title     = opts.feed_title,
+        state                 = self.state,
+        on_update = function()
+            self:_refreshView()
+        end,
+    }
+    UIManager:show(list_view)
+end
+
+function ReederHome:showFolderActions(category_title)
+    local dialog
+    dialog = ButtonDialog:new{
+        title = category_title,
+        buttons = {
+            {
+                {
+                    text = _("Feeds in Folder…"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showFeedPicker(category_title)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Mark Folder as Read"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:markFolderRead(category_title)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function ReederHome:markFolderRead(category_title)
+    local changed = 0
+    for _, e in ipairs(self.state.entries or {}) do
+        local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+        if cat == category_title and e.status ~= "read" then
+            Store.setEntryStatus(self.state, e.id, "read")
+            changed = changed + 1
+        end
+    end
+    self:_refreshView()
+    UIManager:show(Notification:new{
+        text = string.format(_("Marked %d articles read"), changed),
+    })
+end
+
+function ReederHome:showFeedPicker(category_title)
+    local items = {}
+    for _, f in ipairs(self.state.feeds or {}) do
+        local cat = (f.category and f.category ~= "") and f.category or "Uncategorized"
+        if not category_title or cat == category_title then
+            local unread_cnt = 0
+            for _, e in ipairs(self.state.entries or {}) do
+                if e.feed_id == f.id and e.status ~= "read" then
+                    unread_cnt = unread_cnt + 1
+                end
+            end
+            table.insert(items, {
+                text = f.title,
+                mandatory = unread_cnt > 0 and tostring(unread_cnt) or "",
+                feed_id = f.id,
+                feed_title = f.title,
+            })
+        end
+    end
+    local picker
+    picker = Menu:new{
+        title = category_title or _("All Feeds"),
+        item_table = items,
+        onMenuSelect = function(_, item)
+            UIManager:close(picker)
+            self:openList("feed", {
+                feed_id = item.feed_id,
+                feed_title = item.feed_title,
+            })
+        end,
+    }
+    UIManager:show(picker)
+end
+
+function ReederHome:showMainMenu()
+    local dialog
+    dialog = ButtonDialog:new{
+        title = _("KO Reeder"),
+        buttons = {
+            {
+                {
+                    text = _("Sync with Miniflux Now"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:syncNow()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Server & Account Settings"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        SettingsUI.showServerDialog(function(new_cfg)
+                            self.cfg = new_cfg
+                            self:syncNow()
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("All Feeds…"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showFeedPicker(nil)
+                    end,
+                },
+                {
+                    text = _("Trigger Server Refresh"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:triggerServerRefresh()
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Preferences"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        SettingsUI.showMenu(function()
+                            self.cfg = Config.load()
+                            self:_refreshView()
+                        end)
+                    end,
+                },
+                {
+                    text = _("Close"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function ReederHome:syncNow()
+    self.cfg = Config.load()
+    if not Config.isConfigured(self.cfg) then
+        SettingsUI.showServerDialog(function(new_cfg)
+            self.cfg = new_cfg
+            self:syncNow()
+        end)
+        return
+    end
+
+    NetworkMgr:runWhenOnline(function()
+        local msg = InfoMessage:new{ text = _("Syncing with Miniflux…") }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+
+        local ok, err = Store.sync(self.state, API, self.cfg)
+        UIManager:close(msg)
+
+        if ok then
+            self.page = 1
+            self:_refreshView()
+            UIManager:show(Notification:new{
+                text = string.format(_("Synced %d entries"), #(self.state.entries or {})),
+            })
+        else
+            UIManager:show(InfoMessage:new{
+                text = _("Sync failed:\n") .. tostring(err),
+            })
+        end
+    end)
+end
+
+function ReederHome:triggerServerRefresh()
+    self.cfg = Config.load()
+    NetworkMgr:runWhenOnline(function()
+        local _, err = API.refreshAllFeeds(self.cfg)
+        if err then
+            UIManager:show(InfoMessage:new{ text = _("Refresh failed: ") .. tostring(err) })
+        else
+            UIManager:show(Notification:new{ text = _("Miniflux background refresh triggered") })
+        end
+    end)
+end
+
+function ReederHome:onNextPage()
+    local _, _, _, folders = self:_computeStats()
+    local total_pages = math.max(1, math.ceil(#folders / (self.folders_per_page or 1)))
+    if self.page < total_pages then
+        self.page = self.page + 1
+        self:_refreshView()
+    end
+    return true
+end
+
+function ReederHome:onPrevPage()
+    if self.page > 1 then
+        self.page = self.page - 1
+        self:_refreshView()
+    end
+    return true
+end
+
+function ReederHome:onSwipe(_, ges)
+    if ges.direction == "west" then
+        return self:onNextPage()
+    elseif ges.direction == "east" then
+        return self:onPrevPage()
+    end
+    return false
+end
+
+function ReederHome:onClose()
+    UIManager:close(self)
+    return true
+end
+
+return ReederHome
