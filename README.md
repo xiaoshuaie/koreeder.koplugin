@@ -40,6 +40,21 @@ Designed specifically for e-ink devices: let your self-hosted **Miniflux** serve
 
 ---
 
+## Configuration
+
+Open **`☰ → Server`** (auto-opens on first launch):
+
+| Field | Required | Description |
+| :--- | :---: | :--- |
+| **Server URL** | Yes | Your Miniflux address (e.g. `https://miniflux.example.com` or `http://192.168.1.10:8080`). |
+| **Fallback URL** | Optional | Leave blank if you only use one URL. Optional secondary address (e.g. remote HTTPS when away from Home LAN). |
+| **Username & Password** | Either | Miniflux account credentials (leave blank if using API Token). |
+| **API Token** | Either | Miniflux `X-Auth-Token` (recommended; overrides username/password if set). |
+
+All settings are saved locally on your device under `<koreader data dir>/koreeder/config.lua`.
+
+---
+
 ## Recommended Miniflux Setup
 
 - **2-Way Sync with iOS Reeder**: In Reeder, add a **Reader (Self-hosted, Google Reader API)** account using your Miniflux root URL (e.g. `https://miniflux.example.com`, without `/greader.php`).

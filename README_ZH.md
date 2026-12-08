@@ -40,6 +40,21 @@
 
 ---
 
+## 配置说明
+
+在首页点左上角 **`☰ → 服务器`**（首次启动会自动弹出）：
+
+| 配置项 | 是否必填 | 说明 |
+| :--- | :---: | :--- |
+| **主服务器地址** | 必填 | Miniflux 服务地址（如 `https://miniflux.example.com` 或内网 `http://192.168.1.10:8080`）。 |
+| **备用地址** | 可选 | **可直接留空**；仅在需要主/备切换（例如在家用内网、出门切公网）时填写。 |
+| **用户名 / 密码** | 二选一 | Miniflux 登录账号与密码（如使用 API Token 可留空）。 |
+| **API Token** | 二选一 | Miniflux 后台生成的 `X-Auth-Token`（推荐，填写后优先于用户名密码）。 |
+
+所有配置仅保存在设备本地的 `<koreader 数据目录>/koreeder/config.lua`。
+
+---
+
 ## 推荐配合 Miniflux 的最佳实践
 
 - **与 iPhone Reeder 双向同步**：在 Reeder 中选择 **Reader（Self-hosted, Google Reader API）**，服务器地址填 Miniflux 根路径（如 `https://miniflux.example.com`，不要加 `/greader.php`）。
