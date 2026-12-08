@@ -236,40 +236,54 @@ function ArticleReader:_buildLayout()
     }
 
     local btn_w = math.floor(w / 6)
+    local icon_sz = Screen:scaleBySize(26)
     local footer_buttons = HorizontalGroup:new{
+        align = "center",
         Button:new{
-            text = "‹ " .. _("Prev"),
+            icon = "chevron.left",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             enabled = self.index > 1,
             callback = function() self:goPrevArticle() end,
         },
         Button:new{
-            text = entry.starred and "★" or "☆",
+            icon = entry.starred and "star.full" or "star.empty",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:toggleStar() end,
         },
         Button:new{
-            text = _("Full"),
+            icon = "appbar.pageview",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:fetchFullText() end,
         },
         Button:new{
-            text = "Aa",
+            icon = "appbar.textsize",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:showTypographyDialog() end,
         },
         Button:new{
-            text = _("Reader"),
+            icon = "book.opened",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:openInNativeReader() end,
         },
         Button:new{
-            text = _("Next") .. " ›",
+            icon = "chevron.right",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = w - btn_w * 5,
             bordersize = 0,
             enabled = self.index < #self.entries,

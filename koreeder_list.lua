@@ -278,9 +278,13 @@ function FeedList:_refreshView()
     }
 
     local btn_w = math.floor(w / 4)
+    local icon_sz = Screen:scaleBySize(26)
     local footer_bar = HorizontalGroup:new{
+        align = "center",
         Button:new{
-            text = "‹ " .. _("Prev"),
+            icon = "chevron.left",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             enabled = self.page > 1,
@@ -293,13 +297,17 @@ function FeedList:_refreshView()
             callback = function() self:showFilterMenu() end,
         },
         Button:new{
-            text = _("Sync"),
+            icon = "cre.render.reload",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:syncNow() end,
         },
         Button:new{
-            text = _("Next") .. " ›",
+            icon = "chevron.right",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = w - btn_w * 3,
             bordersize = 0,
             enabled = self.page < total_pages,

@@ -238,8 +238,9 @@ function ReederHome:_refreshView()
     local sec_sep_h = Screen:scaleBySize(2)
 
     local btn_w = math.floor(w / 4)
+    local icon_sz = Screen:scaleBySize(26)
     local dummy_footer = HorizontalGroup:new{
-        Button:new{ text = "‹", width = btn_w, bordersize = 0 },
+        Button:new{ icon = "chevron.left", icon_width = icon_sz, icon_height = icon_sz, width = btn_w, bordersize = 0 },
     }
     local footer_h = dummy_footer:getSize().h + Screen:scaleBySize(10)
     local body_h = h - title_bar:getHeight() - footer_h - sep_h
@@ -253,30 +254,46 @@ function ReederHome:_refreshView()
     if self.page > total_pages then self.page = total_pages end
     if self.page < 1 then self.page = 1 end
 
+    local center_btn = total_pages > 1
+        and Button:new{
+            text = string.format("%d / %d", self.page, total_pages),
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:showFeedPicker(nil) end,
+        }
+        or Button:new{
+            icon = "appbar.filebrowser",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
+            width = btn_w,
+            bordersize = 0,
+            callback = function() self:showFeedPicker(nil) end,
+        }
+
     local footer_bar = HorizontalGroup:new{
+        align = "center",
         Button:new{
-            text = "‹ " .. _("Prev"),
+            icon = "chevron.left",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             enabled = self.page > 1,
             callback = function() self:onPrevPage() end,
         },
+        center_btn,
         Button:new{
-            text = total_pages > 1
-                and string.format("%d / %d", self.page, total_pages)
-                or  _("Feeds"),
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:showFeedPicker(nil) end,
-        },
-        Button:new{
-            text = _("Sync"),
+            icon = "cre.render.reload",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = btn_w,
             bordersize = 0,
             callback = function() self:syncNow() end,
         },
         Button:new{
-            text = _("Next") .. " ›",
+            icon = "chevron.right",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
             width = w - btn_w * 3,
             bordersize = 0,
             enabled = self.page < total_pages,
