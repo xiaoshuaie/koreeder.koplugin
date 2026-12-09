@@ -553,6 +553,23 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     assertEq(first_row.dimen.y, 220, "ArticleRow dimen.y updated in paintTo")
     assertEq(first_row.ges_events.Tap[1].range().y, 220, "ArticleRow Tap GestureRange dynamic y")
 
+    -- Verify key_events are single-key bindings (not broken multi-key chords!)
+    for _, chord in ipairs(list.key_events.NextPage) do
+        assertEq(#chord, 1, "NextPage key binding must be single key/group, not multi-key chord")
+    end
+    for _, chord in ipairs(list.key_events.PrevPage) do
+        assertEq(#chord, 1, "PrevPage key binding must be single key/group, not multi-key chord")
+    end
+
+    -- Test batch mark-read (markCurrentPageRead & markAboveRead)
+    Store.setEntriesStatus(state, { 201, 202 }, "unread")
+    list.unread_only = true
+    assertEq(#list:_getFilteredEntries(), 2, "2 unread before batch read")
+    list:markAboveRead(list:_getFilteredEntries(), 1)
+    assertEq(#list:_getFilteredEntries(), 1, "1 unread after markAboveRead(1)")
+    list:markAllRead()
+    assertEq(#list:_getFilteredEntries(), 0, "0 unread after markAllRead()")
+
     -- SettingsUI smoke test (must not crash on build)
     SettingsUI.showMenu(function() end)
     SettingsUI.showServerDialog(function() end)

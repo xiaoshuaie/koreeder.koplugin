@@ -279,10 +279,11 @@ function ArticleReader:init()
     }
 
     if Device:hasKeys() then
+        local group = Device.input and Device.input.group
         self.key_events = {
-            NextPage = { { "RPgFwd", "LPgFwd", "Right" } },
-            PrevPage = { { "RPgBack", "LPgBack", "Left" } },
-            Close    = { { "Back" } },
+            NextPage = group and { { group.PgFwd }, { "Right" } } or { { "RPgFwd" }, { "LPgFwd" }, { "Right" } },
+            PrevPage = group and { { group.PgBack }, { "Left" } } or { { "RPgBack" }, { "LPgBack" }, { "Left" } },
+            Close    = group and { { group.Back } } or { { "Back" } },
         }
     end
 

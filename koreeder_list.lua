@@ -187,10 +187,11 @@ function FeedList:init()
     }
 
     if Device:hasKeys() then
+        local group = Device.input and Device.input.group
         self.key_events = {
-            NextPage = { { "RPgFwd", "LPgFwd", "Right" } },
-            PrevPage = { { "RPgBack", "LPgBack", "Left" } },
-            Close    = { { "Back" } },
+            NextPage = group and { { group.PgFwd }, { "Right" } } or { { "RPgFwd" }, { "LPgFwd" }, { "Right" } },
+            PrevPage = group and { { group.PgBack }, { "Left" } } or { { "RPgBack" }, { "LPgBack" }, { "Left" } },
+            Close    = group and { { group.Back } } or { { "Back" } },
         }
     end
 
@@ -289,7 +290,7 @@ function FeedList:_refreshView()
         close_callback = function() UIManager:close(self) end,
     }
 
-    local btn_w = math.floor(w / 5)
+    local btn_w = math.floor(w / 6)
     local icon_sz = Screen:scaleBySize(26)
     local footer_bar = HorizontalGroup:new{
         align = "center",
@@ -315,6 +316,16 @@ function FeedList:_refreshView()
             callback = function() self:showFilterMenu() end,
         },
         Button:new{
+            icon = "check",
+            icon_width = icon_sz,
+            icon_height = icon_sz,
+            width = btn_w,
+            bordersize = 0,
+            enabled = #filtered > 0,
+            callback = function() self:markCurrentPageRead() end,
+            hold_callback = function() self:showBatchReadMenu() end,
+        },
+        Button:new{
             icon = "cre.render.reload",
             icon_width = icon_sz,
             icon_height = icon_sz,
@@ -326,7 +337,7 @@ function FeedList:_refreshView()
             icon = "chevron.right",
             icon_width = icon_sz,
             icon_height = icon_sz,
-            width = w - btn_w * 4,
+            width = w - btn_w * 5,
             bordersize = 0,
             enabled = self.page < total_pages,
             callback = function() self:onNextPage() end,
@@ -365,7 +376,7 @@ function FeedList:_refreshView()
                     self:openArticle(filtered, captured_idx)
                 end,
                 on_hold = function(e)
-                    self:showArticleActions(e)
+                    self:showArticleActions(e, filtered, captured_idx)
                 end,
             })
             table.insert(rows, LineWidget:new{
@@ -442,7 +453,7 @@ function FeedList:openArticle(filtered_list, idx)
     UIManager:show(reader)
 end
 
-function FeedList:showArticleActions(entry)
+function FeedList:showArticleActions(entry, filtered_list, idx)
     local dialog
     dialog = ButtonDialog:new{
         title = entry.title,
@@ -454,6 +465,17 @@ function FeedList:showArticleActions(entry)
                         UIManager:close(dialog)
                         local next_st = (entry.status == "read") and "unread" or "read"
                         Store.setEntryStatus(self.state, entry.id, next_st)
+                        self:_flushIfOnline()
+                        self:_refreshView()
+                        self:_notifyParent()
+                    end,
+                },
+                {
+                    text = entry.starred and T("Unstar") or T("Star"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        Store.toggleEntryStar(self.state, entry.id)
+                        self:_flushIfOnline()
                         self:_refreshView()
                         self:_notifyParent()
                     end,
@@ -461,12 +483,11 @@ function FeedList:showArticleActions(entry)
             },
             {
                 {
-                    text = entry.starred and T("Unstar") or T("Star"),
+                    text = T("Mark Above Read"),
+                    enabled = filtered_list ~= nil and idx ~= nil,
                     callback = function()
                         UIManager:close(dialog)
-                        Store.toggleEntryStar(self.state, entry.id)
-                        self:_refreshView()
-                        self:_notifyParent()
+                        self:markAboveRead(filtered_list, idx)
                     end,
                 },
             },
@@ -594,6 +615,13 @@ function FeedList:showMainMenu()
                         self:markCurrentPageRead()
                     end,
                 },
+                {
+                    text = T("Batch Read"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showBatchReadMenu()
+                    end,
+                },
             },
             {
                 {
@@ -619,19 +647,106 @@ function FeedList:showMainMenu()
     UIManager:show(dialog)
 end
 
+function FeedList:_flushIfOnline()
+    if not self.state or Store.countPending(self.state) == 0 then return end
+    if not NetworkMgr:isOnline() then return end
+    if not Config.isConfigured(self.cfg) then return end
+    pcall(Store.flushPending, self.state, API, self.cfg)
+end
+
+function FeedList:showBatchReadMenu()
+    local filtered = self:_getFilteredEntries()
+    local unread_cnt = 0
+    for _, e in ipairs(filtered) do
+        if e.status ~= "read" then unread_cnt = unread_cnt + 1 end
+    end
+    local dialog
+    dialog = ButtonDialog:new{
+        title = T("Batch Read"),
+        buttons = {
+            {
+                {
+                    text = T("Mark Page Read"),
+                    enabled = unread_cnt > 0,
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:markCurrentPageRead()
+                    end,
+                },
+            },
+            {
+                {
+                    text = string.format(T("Mark All Read (%d)"), unread_cnt),
+                    enabled = unread_cnt > 0,
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:markAllRead()
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Cancel"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
 function FeedList:markCurrentPageRead()
     local items_per_page = tonumber(self.cfg.items_per_page) or 6
     local filtered = self:_getFilteredEntries()
     local start_idx = (self.page - 1) * items_per_page + 1
     local end_idx = math.min(#filtered, start_idx + items_per_page - 1)
+    local ids = {}
     for idx = start_idx, end_idx do
         if filtered[idx].status ~= "read" then
-            Store.setEntryStatus(self.state, filtered[idx].id, "read")
+            table.insert(ids, filtered[idx].id)
         end
     end
+    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    self:_flushIfOnline()
     self:_refreshView()
     self:_notifyParent()
-    UIManager:show(Notification:new{ text = T("Page marked read") })
+    UIManager:show(Notification:new{
+        text = changed > 0 and string.format(T("Marked %d read"), changed) or T("Page marked read"),
+    })
+end
+
+function FeedList:markAboveRead(filtered_list, end_idx)
+    local ids = {}
+    for idx = 1, math.min(#filtered_list, end_idx) do
+        if filtered_list[idx].status ~= "read" then
+            table.insert(ids, filtered_list[idx].id)
+        end
+    end
+    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    self:_flushIfOnline()
+    self:_refreshView()
+    self:_notifyParent()
+    UIManager:show(Notification:new{
+        text = string.format(T("Marked %d read"), changed),
+    })
+end
+
+function FeedList:markAllRead()
+    local filtered = self:_getFilteredEntries()
+    local ids = {}
+    for _, e in ipairs(filtered) do
+        if e.status ~= "read" then
+            table.insert(ids, e.id)
+        end
+    end
+    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    self:_flushIfOnline()
+    self.page = 1
+    self:_refreshView()
+    self:_notifyParent()
+    UIManager:show(Notification:new{
+        text = string.format(T("Marked %d read"), changed),
+    })
 end
 
 function FeedList:syncNow()

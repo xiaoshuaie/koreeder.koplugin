@@ -143,10 +143,11 @@ function ReederHome:init()
     }
 
     if Device:hasKeys() then
+        local group = Device.input and Device.input.group
         self.key_events = {
-            NextPage = { { "RPgFwd", "LPgFwd", "Right" } },
-            PrevPage = { { "RPgBack", "LPgBack", "Left" } },
-            Close    = { { "Back" } },
+            NextPage = group and { { group.PgFwd }, { "Right" } } or { { "RPgFwd" }, { "LPgFwd" }, { "Right" } },
+            PrevPage = group and { { group.PgBack }, { "Left" } } or { { "RPgBack" }, { "LPgBack" }, { "Left" } },
+            Close    = group and { { group.Back } } or { { "Back" } },
         }
     end
 
@@ -474,13 +475,16 @@ function ReederHome:showFolderActions(category_title)
 end
 
 function ReederHome:markFolderRead(category_title)
-    local changed = 0
+    local ids = {}
     for _, e in ipairs(self.state.entries or {}) do
         local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
         if cat == category_title and e.status ~= "read" then
-            Store.setEntryStatus(self.state, e.id, "read")
-            changed = changed + 1
+            table.insert(ids, e.id)
         end
+    end
+    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    if changed > 0 and NetworkMgr:isOnline() and Config.isConfigured(self.cfg) then
+        pcall(Store.flushPending, self.state, API, self.cfg)
     end
     self:_refreshView()
     UIManager:show(Notification:new{

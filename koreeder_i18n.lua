@@ -34,6 +34,9 @@ local ZH = {
     ["Hide Empty: "]      = "隐藏空夹: ",
     ["Mark Read"]         = "全部已读",
     ["Mark Page Read"]    = "本页已读",
+    ["Batch Read"]        = "批量已读",
+    ["Mark All Read (%d)"]= "全部已读 (%d)",
+    ["Mark Above Read"]   = "此条及以上已读",
     ["Filter"]            = "筛选",
     ["By Feed…"]          = "按订阅源…",
 

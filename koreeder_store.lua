@@ -189,25 +189,39 @@ function Store.normalizeEntry(raw)
     }
 end
 
--- Queue a read/unread status mutation locally (writes only lightweight state).
-function Store.setEntryStatus(state, entry_id, new_status)
-    local id_key = tostring(entry_id)
+-- Queue a batch read/unread status mutation locally (single lightweight save).
+function Store.setEntriesStatus(state, entry_ids, new_status)
+    if not entry_ids or #entry_ids == 0 then return 0 end
+    local id_set = {}
+    for _, id in ipairs(entry_ids) do
+        id_set[id] = true
+    end
+    local changed = 0
+    state.status_overrides = state.status_overrides or {}
     for _, e in ipairs(state.entries) do
-        if e.id == entry_id then
+        if id_set[e.id] and e.status ~= new_status then
             e.status = new_status
-            break
+            local id_key = tostring(e.id)
+            state.status_overrides[id_key] = new_status
+            if new_status == "read" then
+                state.pending_read[id_key] = true
+                state.pending_unread[id_key] = nil
+            else
+                state.pending_unread[id_key] = true
+                state.pending_read[id_key] = nil
+            end
+            changed = changed + 1
         end
     end
-    state.status_overrides = state.status_overrides or {}
-    state.status_overrides[id_key] = new_status
-    if new_status == "read" then
-        state.pending_read[id_key] = true
-        state.pending_unread[id_key] = nil
-    else
-        state.pending_unread[id_key] = true
-        state.pending_read[id_key] = nil
+    if changed > 0 then
+        Store.saveState(state)
     end
-    Store.saveState(state)
+    return changed
+end
+
+-- Queue a read/unread status mutation locally (writes only lightweight state).
+function Store.setEntryStatus(state, entry_id, new_status)
+    Store.setEntriesStatus(state, { entry_id }, new_status)
 end
 
 -- Queue a star toggle locally (two toggles cancel out before sync).
