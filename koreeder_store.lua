@@ -242,8 +242,9 @@ function Store.setEntryStatus(state, entry_id, new_status)
     Store.setEntriesStatus(state, { entry_id }, new_status)
 end
 
--- Batch-skip (mark read + tag with "koreeder:skipped" in Miniflux so server-side
--- analytics/filtering can distinguish opened/read vs. starred vs. skipped/disliked).
+-- Batch-skip (mark read in a separate skip queue so Miniflux receives batch-skipped
+-- entries in a dedicated PUT /v1/entries call with X-KOReeder-Action: skip,
+-- keeping normal opened/read entries strictly separate from skipped/disliked ones).
 function Store.markEntriesSkipped(state, entry_ids)
     if not entry_ids or #entry_ids == 0 then return 0 end
     local id_set = {}
@@ -259,9 +260,9 @@ function Store.markEntriesSkipped(state, entry_ids)
             e.tags = ensureTag(e.tags, Store.SKIP_TAG)
             local id_key = tostring(e.id)
             state.status_overrides[id_key] = "read"
-            state.pending_read[id_key] = true
+            state.pending_read[id_key] = nil
             state.pending_unread[id_key] = nil
-            state.pending_skip[id_key] = e.tags
+            state.pending_skip[id_key] = true
             changed = changed + 1
         end
     end
@@ -328,25 +329,21 @@ function Store.flushPending(state, api, cfg)
         state.pending_unread = {}
     end
 
+    local skip_ids = {}
+    for k, v in pairs(state.pending_skip or {}) do
+        if v then table.insert(skip_ids, tonumber(k)) end
+    end
+    if #skip_ids > 0 then
+        local _, err = api.updateEntriesStatus(cfg, skip_ids, "read", "skip")
+        if err then return false, "Sync skip failed: " .. err end
+        state.pending_skip = {}
+    end
+
     for k, v in pairs(state.pending_star or {}) do
         if v then
             local _, err = api.toggleBookmark(cfg, tonumber(k))
             if err then return false, "Sync star failed: " .. err end
             state.pending_star[k] = nil
-        end
-    end
-
-    if api.updateEntryTags then
-        for k, tags in pairs(state.pending_skip or {}) do
-            if tags then
-                local tag_list = type(tags) == "table" and tags or { Store.SKIP_TAG }
-                local _, err = api.updateEntryTags(cfg, tonumber(k), tag_list)
-                if err then
-                    -- Keep remaining skip tags for next sync without aborting read/star sync
-                    break
-                end
-                state.pending_skip[k] = nil
-            end
         end
     end
 

@@ -42,9 +42,14 @@ local function buildAuthHeaders(cfg)
     return headers
 end
 
-local function rawRequest(base_url, method, path, cfg, body_tbl)
+local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
     local full_url = trimSlash(base_url) .. path
     local headers = buildAuthHeaders(cfg)
+    if extra_headers then
+        for k, v in pairs(extra_headers) do
+            headers[k] = v
+        end
+    end
     local req_body = nil
     if body_tbl ~= nil then
         req_body = json.encode(body_tbl)
@@ -100,7 +105,7 @@ end
 
 -- Try last working URL first (avoids repeated LAN timeouts while away from home),
 -- then primary server_url, then fallback_url.
-local function request(cfg, method, path, body_tbl)
+local function request(cfg, method, path, body_tbl, extra_headers)
     local urls = {}
     local seen = {}
     local function addUrl(u)
@@ -121,7 +126,7 @@ local function request(cfg, method, path, body_tbl)
 
     local last_err = "Unknown error"
     for _, base_url in ipairs(urls) do
-        local data, err = rawRequest(base_url, method, path, cfg, body_tbl)
+        local data, err = rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
         if data ~= nil then
             API.last_active_url = trimSlash(base_url)
             return data, nil
@@ -160,24 +165,19 @@ function API.fetchStarredEntries(cfg, limit)
     return request(cfg, "GET", path)
 end
 
-function API.updateEntriesStatus(cfg, entry_ids, status)
+function API.updateEntriesStatus(cfg, entry_ids, status, reason)
     if not entry_ids or #entry_ids == 0 then
         return {}, nil
     end
+    local extra = reason and { ["X-KOReeder-Action"] = reason } or nil
     return request(cfg, "PUT", "/v1/entries", {
         entry_ids = entry_ids,
         status = status,
-    })
+    }, extra)
 end
 
 function API.toggleBookmark(cfg, entry_id)
     return request(cfg, "PUT", string.format("/v1/entries/%d/bookmark", tonumber(entry_id)))
-end
-
-function API.updateEntryTags(cfg, entry_id, tags)
-    return request(cfg, "PUT", string.format("/v1/entries/%d", tonumber(entry_id)), {
-        tags = tags or {},
-    })
 end
 
 function API.fetchOriginalContent(cfg, entry_id)

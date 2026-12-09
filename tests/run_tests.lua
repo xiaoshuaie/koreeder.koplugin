@@ -561,7 +561,7 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
         assertEq(#chord, 1, "PrevPage key binding must be single key/group, not multi-key chord")
     end
 
-    -- Test batch skip (markAboveRead & markAllRead) tags entries with koreeder:skipped and flushes via updateEntryTags
+    -- Test batch skip (markAboveRead & markAllRead) flushes in a dedicated skip batch call
     Store.setEntriesStatus(state, { 201, 202 }, "unread")
     list.unread_only = true
     assertEq(#list:_getFilteredEntries(), 2, "2 unread before batch read")
@@ -569,18 +569,22 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     assertEq(#list:_getFilteredEntries(), 1, "1 unread after markAboveRead(1)")
     list:markAllRead()
     assertEq(#list:_getFilteredEntries(), 0, "0 unread after markAllRead()")
-    assertTrue(state.pending_skip["201"] ~= nil, "entry 201 queued in pending_skip")
-    local flushed_tags = {}
+    assertEq(state.pending_skip["201"], true, "entry 201 queued in pending_skip")
+    local flushed_skip_ids = nil
+    local flushed_reason = nil
     local ok_f = Store.flushPending(state, {
-        updateEntriesStatus = function() return {}, nil end,
-        toggleBookmark = function() return {}, nil end,
-        updateEntryTags = function(_, id, tags)
-            flushed_tags[id] = tags
+        updateEntriesStatus = function(_, ids, status, reason)
+            if reason == "skip" then
+                flushed_skip_ids = ids
+                flushed_reason = reason
+            end
             return {}, nil
         end,
+        toggleBookmark = function() return {}, nil end,
     }, Config.load())
-    assertTrue(ok_f, "flushPending with skip tags succeeds")
-    assertTrue(flushed_tags[201] ~= nil and flushed_tags[201][1] == "koreeder:skipped", "koreeder:skipped tag flushed to Miniflux")
+    assertTrue(ok_f, "flushPending with skip batch succeeds")
+    assertEq(flushed_reason, "skip", "dedicated skip batch sent with reason='skip'")
+    assertTrue(flushed_skip_ids ~= nil and #flushed_skip_ids == 2, "both skipped entries sent together")
     assertEq(Store.countPending(state), 0, "pending queue empty after flush")
 
     -- SettingsUI smoke test (must not crash on build)
