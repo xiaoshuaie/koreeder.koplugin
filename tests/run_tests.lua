@@ -521,7 +521,14 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     assertEq(state.pending_skip["202"], true, "early-exit article 2 queued in pending_skip (archived)")
     assertEq(state.pending_read["202"], nil, "early-exit article 2 NOT in pending_read")
 
+    -- Opening in native Reader marks article as true Read (interested, not skipped)
+    Store.setEntryStatus(state, 201, "unread")
+    state.pending_read["201"] = nil
+    state.pending_skip["201"] = nil
     reader:openInNativeReader()
+    assertEq(state.entries[1].status, "read", "openInNativeReader marks article read")
+    assertEq(state.pending_read["201"], true, "openInNativeReader queues true read (interested)")
+    assertEq(state.pending_skip["201"], nil, "openInNativeReader NOT queued as skipped")
     assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "ReaderUI:showReader path")
     local f = io.open(mock_reader_opened, "rb")
     assertTrue(f ~= nil, "exported html file exists")

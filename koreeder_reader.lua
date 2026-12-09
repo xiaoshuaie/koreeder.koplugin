@@ -922,6 +922,12 @@ function ArticleReader:openInNativeReader()
     f:write(html)
     f:close()
 
+    -- Opening in native KOReader Reader is a strong interest signal -> mark as true Read
+    if self.cfg.mark_read_on_open and entry.status ~= "read" then
+        Store.setEntryStatus(self.state, entry.id, "read")
+        if self.on_update then self.on_update() end
+    end
+
     -- Save current folder/page so returning from native Reader restores exact context
     Config._resume_view = self.resume_view
     self:_flushIfOnline()
