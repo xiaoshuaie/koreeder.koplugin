@@ -431,12 +431,15 @@ function ReederHome:openList(mode, opts)
         on_close_all = function()
             UIManager:close(list_view)
             UIManager:close(self)
+            Config._open_stack = {}
         end,
         on_back_home = function()
             UIManager:close(list_view)
+            Config._open_stack = { self }
             self:_refreshView()
         end,
     }
+    Config._open_stack = { self, list_view }
     UIManager:show(list_view)
 end
 
@@ -676,6 +679,7 @@ end
 
 function ReederHome:onClose()
     UIManager:close(self)
+    Config._open_stack = {}
     return true
 end
 

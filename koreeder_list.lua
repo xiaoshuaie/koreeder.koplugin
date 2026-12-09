@@ -578,6 +578,8 @@ function FeedList:openArticle(filtered_list, idx)
             end
         end,
     }
+    Config._open_stack = Config._open_stack or {}
+    table.insert(Config._open_stack, reader)
     UIManager:show(reader)
 end
 

@@ -14,8 +14,7 @@ function KOReeder:init()
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
     -- Register in active_widgets so QuickMenu / Dispatcher events ("OpenKOReeder")
-    -- still reach KO Reeder even when simpleui homescreen or another overlay is on top
-    -- (e.g. right after Kindle wakes from sleep).
+    -- still reach KO Reeder even when simpleui homescreen or another overlay is on top.
     if self.ui and self.ui.active_widgets then
         table.insert(self.ui.active_widgets, self)
     end
@@ -30,11 +29,29 @@ function KOReeder:onDispatcherRegisterActions()
     })
 end
 
+function KOReeder.closeAllInstances()
+    local Config = require("koreeder_config")
+    local stack = Config._open_stack
+    if stack then
+        for i = #stack, 1, -1 do
+            UIManager:close(stack[i])
+        end
+    end
+    Config._open_stack = {}
+end
+
 function KOReeder:onOpenKOReeder()
     local Config = require("koreeder_config")
     local ReederHome = require("koreeder_home")
+
+    -- Singleton guarantee: close any previously open KO Reeder stack first
+    -- so windows never pile up into duplicate layers.
+    KOReeder.closeAllInstances()
+
     local home = ReederHome:new{}
+    Config._open_stack = { home }
     UIManager:show(home)
+
     local resume = Config._resume_view
     if resume then
         Config._resume_view = nil
@@ -46,20 +63,6 @@ function KOReeder:onOpenKOReeder()
         })
     end
     return true
-end
-
-function KOReeder:onCloseDocument()
-    local Config = require("koreeder_config")
-    if Config._switching_native then
-        return
-    end
-    local doc = self.ui and self.ui.document
-    local file = doc and doc.file
-    if file and file:find("koreeder/articles/article_", 1, true) then
-        UIManager:scheduleIn(0.15, function()
-            self:onOpenKOReeder()
-        end)
-    end
 end
 
 function KOReeder:addToMainMenu(menu_items)

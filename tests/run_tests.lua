@@ -612,22 +612,21 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     SettingsUI.showServerDialog(function() end)
 end)
 
-test("main: registers in active_widgets & onCloseDocument auto-reopens KO Reeder", function()
+test("main: singleton stack prevents duplicate layers & registers in active_widgets", function()
     local KOReeder = require("main")
-    local reopened = false
     local active_widgets = {}
     local plugin = KOReeder:new{
         ui = {
             menu = { registerToMainMenu = function() end },
             active_widgets = active_widgets,
-            document = { file = "./koreeder/articles/article_379.html" },
         },
     }
     assertEq(active_widgets[1], plugin, "registered in ui.active_widgets for post-sleep/simpleui QuickMenu")
-    assertEq(plugin:onOpenKOReeder(), true, "onOpenKOReeder returns true")
-    plugin.onOpenKOReeder = function() reopened = true end
-    plugin:onCloseDocument()
-    assertEq(reopened, true, "auto-reopened KO Reeder for relative ./koreeder/articles/ path")
+    assertEq(plugin:onOpenKOReeder(), true, "first onOpenKOReeder returns true")
+    assertEq(#(Config._open_stack or {}), 1, "stack has 1 window after first open")
+    assertEq(plugin:onOpenKOReeder(), true, "second onOpenKOReeder returns true")
+    assertEq(#(Config._open_stack or {}), 1, "singleton closes old stack so windows never pile up")
+    assertEq(plugin.onCloseDocument, nil, "no intrusive onCloseDocument hook hijacking KOReader exit/home")
 end)
 
 test("i18n: switches cleanly between zh, en, and auto", function()
