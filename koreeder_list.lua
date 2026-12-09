@@ -706,12 +706,12 @@ function FeedList:markCurrentPageRead()
             table.insert(ids, filtered[idx].id)
         end
     end
-    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    local changed = Store.markEntriesSkipped(self.state, ids)
     self:_flushIfOnline()
     self:_refreshView()
     self:_notifyParent()
     UIManager:show(Notification:new{
-        text = changed > 0 and string.format(T("Marked %d read"), changed) or T("Page marked read"),
+        text = changed > 0 and string.format(T("Skipped %d"), changed) or T("Page marked read"),
     })
 end
 
@@ -722,12 +722,12 @@ function FeedList:markAboveRead(filtered_list, end_idx)
             table.insert(ids, filtered_list[idx].id)
         end
     end
-    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    local changed = Store.markEntriesSkipped(self.state, ids)
     self:_flushIfOnline()
     self:_refreshView()
     self:_notifyParent()
     UIManager:show(Notification:new{
-        text = string.format(T("Marked %d read"), changed),
+        text = string.format(T("Skipped %d"), changed),
     })
 end
 
@@ -739,13 +739,13 @@ function FeedList:markAllRead()
             table.insert(ids, e.id)
         end
     end
-    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    local changed = Store.markEntriesSkipped(self.state, ids)
     self:_flushIfOnline()
     self.page = 1
     self:_refreshView()
     self:_notifyParent()
     UIManager:show(Notification:new{
-        text = string.format(T("Marked %d read"), changed),
+        text = string.format(T("Skipped %d"), changed),
     })
 end
 

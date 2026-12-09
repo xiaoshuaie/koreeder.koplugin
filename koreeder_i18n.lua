@@ -56,6 +56,7 @@ local ZH = {
     ["Server refresh triggered"]      = "已触发服务端刷新",
     ["Page marked read"]              = "本页已标已读",
     ["Marked %d read"]                = "已标 %d 篇已读",
+    ["Skipped %d"]                    = "已跳过 %d 篇 (不感兴趣)",
 
     -- Article actions & reader
     ["Mark Read (Single)"] = "标为已读",

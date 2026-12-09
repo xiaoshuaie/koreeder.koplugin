@@ -561,7 +561,7 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
         assertEq(#chord, 1, "PrevPage key binding must be single key/group, not multi-key chord")
     end
 
-    -- Test batch mark-read (markCurrentPageRead & markAboveRead)
+    -- Test batch skip (markAboveRead & markAllRead) tags entries with koreeder:skipped and flushes via updateEntryTags
     Store.setEntriesStatus(state, { 201, 202 }, "unread")
     list.unread_only = true
     assertEq(#list:_getFilteredEntries(), 2, "2 unread before batch read")
@@ -569,6 +569,19 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
     assertEq(#list:_getFilteredEntries(), 1, "1 unread after markAboveRead(1)")
     list:markAllRead()
     assertEq(#list:_getFilteredEntries(), 0, "0 unread after markAllRead()")
+    assertTrue(state.pending_skip["201"] ~= nil, "entry 201 queued in pending_skip")
+    local flushed_tags = {}
+    local ok_f = Store.flushPending(state, {
+        updateEntriesStatus = function() return {}, nil end,
+        toggleBookmark = function() return {}, nil end,
+        updateEntryTags = function(_, id, tags)
+            flushed_tags[id] = tags
+            return {}, nil
+        end,
+    }, Config.load())
+    assertTrue(ok_f, "flushPending with skip tags succeeds")
+    assertTrue(flushed_tags[201] ~= nil and flushed_tags[201][1] == "koreeder:skipped", "koreeder:skipped tag flushed to Miniflux")
+    assertEq(Store.countPending(state), 0, "pending queue empty after flush")
 
     -- SettingsUI smoke test (must not crash on build)
     SettingsUI.showMenu(function() end)

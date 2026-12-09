@@ -174,6 +174,12 @@ function API.toggleBookmark(cfg, entry_id)
     return request(cfg, "PUT", string.format("/v1/entries/%d/bookmark", tonumber(entry_id)))
 end
 
+function API.updateEntryTags(cfg, entry_id, tags)
+    return request(cfg, "PUT", string.format("/v1/entries/%d", tonumber(entry_id)), {
+        tags = tags or {},
+    })
+end
+
 function API.fetchOriginalContent(cfg, entry_id)
     return request(cfg, "GET", string.format("/v1/entries/%d/fetch-content?update_content=true", tonumber(entry_id)))
 end

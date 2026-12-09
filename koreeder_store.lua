@@ -94,17 +94,19 @@ function Store.load()
         pending_read     = s_store:readSetting("pending_read") or {},
         pending_unread   = s_store:readSetting("pending_unread") or {},
         pending_star     = s_store:readSetting("pending_star") or {},
+        pending_skip     = s_store:readSetting("pending_skip") or {},
         status_overrides = status_overrides,
         star_overrides   = star_overrides,
     }
 end
 
--- Fast (< 2 KB) save for read/star toggles and pending sync queue
+-- Fast (< 2 KB) save for read/star/skip toggles and pending sync queue
 function Store.saveState(state)
     local s_store = LuaSettings:open(getStatePath())
     s_store:saveSetting("pending_read", state.pending_read or {})
     s_store:saveSetting("pending_unread", state.pending_unread or {})
     s_store:saveSetting("pending_star", state.pending_star or {})
+    s_store:saveSetting("pending_skip", state.pending_skip or {})
     s_store:saveSetting("status_overrides", state.status_overrides or {})
     s_store:saveSetting("star_overrides", state.star_overrides or {})
     s_store:flush()
@@ -186,7 +188,23 @@ function Store.normalizeEntry(raw)
         status         = raw.status or "unread",
         starred        = raw.starred == true,
         reading_time   = tonumber(raw.reading_time) or 0,
+        tags           = type(raw.tags) == "table" and raw.tags or {},
     }
+end
+
+Store.SKIP_TAG = "koreeder:skipped"
+
+local function ensureTag(tags, tag)
+    local out = {}
+    local found = false
+    for _, t in ipairs(tags or {}) do
+        table.insert(out, t)
+        if t == tag then found = true end
+    end
+    if not found then
+        table.insert(out, tag)
+    end
+    return out
 end
 
 -- Queue a batch read/unread status mutation locally (single lightweight save).
@@ -222,6 +240,35 @@ end
 -- Queue a read/unread status mutation locally (writes only lightweight state).
 function Store.setEntryStatus(state, entry_id, new_status)
     Store.setEntriesStatus(state, { entry_id }, new_status)
+end
+
+-- Batch-skip (mark read + tag with "koreeder:skipped" in Miniflux so server-side
+-- analytics/filtering can distinguish opened/read vs. starred vs. skipped/disliked).
+function Store.markEntriesSkipped(state, entry_ids)
+    if not entry_ids or #entry_ids == 0 then return 0 end
+    local id_set = {}
+    for _, id in ipairs(entry_ids) do
+        id_set[id] = true
+    end
+    local changed = 0
+    state.status_overrides = state.status_overrides or {}
+    state.pending_skip = state.pending_skip or {}
+    for _, e in ipairs(state.entries) do
+        if id_set[e.id] and e.status ~= "read" then
+            e.status = "read"
+            e.tags = ensureTag(e.tags, Store.SKIP_TAG)
+            local id_key = tostring(e.id)
+            state.status_overrides[id_key] = "read"
+            state.pending_read[id_key] = true
+            state.pending_unread[id_key] = nil
+            state.pending_skip[id_key] = e.tags
+            changed = changed + 1
+        end
+    end
+    if changed > 0 then
+        Store.saveState(state)
+    end
+    return changed
 end
 
 -- Queue a star toggle locally (two toggles cancel out before sync).
@@ -289,6 +336,20 @@ function Store.flushPending(state, api, cfg)
         end
     end
 
+    if api.updateEntryTags then
+        for k, tags in pairs(state.pending_skip or {}) do
+            if tags then
+                local tag_list = type(tags) == "table" and tags or { Store.SKIP_TAG }
+                local _, err = api.updateEntryTags(cfg, tonumber(k), tag_list)
+                if err then
+                    -- Keep remaining skip tags for next sync without aborting read/star sync
+                    break
+                end
+                state.pending_skip[k] = nil
+            end
+        end
+    end
+
     Store.saveState(state)
     return true, nil
 end
@@ -298,6 +359,7 @@ function Store.countPending(state)
     for _, v in pairs(state.pending_read or {}) do if v then n = n + 1 end end
     for _, v in pairs(state.pending_unread or {}) do if v then n = n + 1 end end
     for _, v in pairs(state.pending_star or {}) do if v then n = n + 1 end end
+    for _, v in pairs(state.pending_skip or {}) do if v then n = n + 1 end end
     return n
 end
 

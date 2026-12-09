@@ -482,13 +482,13 @@ function ReederHome:markFolderRead(category_title)
             table.insert(ids, e.id)
         end
     end
-    local changed = Store.setEntriesStatus(self.state, ids, "read")
+    local changed = Store.markEntriesSkipped(self.state, ids)
     if changed > 0 and NetworkMgr:isOnline() and Config.isConfigured(self.cfg) then
         pcall(Store.flushPending, self.state, API, self.cfg)
     end
     self:_refreshView()
     UIManager:show(Notification:new{
-        text = string.format(T("Marked %d read"), changed),
+        text = string.format(T("Skipped %d"), changed),
     })
 end
 
