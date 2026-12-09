@@ -41,27 +41,29 @@ function KOReeder.closeAllInstances()
 end
 
 function KOReeder:onOpenKOReeder()
-    local Config = require("koreeder_config")
-    local ReederHome = require("koreeder_home")
+    -- Defer closing/showing windows to nextTick so we NEVER mutate
+    -- UIManager._window_stack while UIManager:sendEvent is iterating it.
+    UIManager:nextTick(function()
+        local Config = require("koreeder_config")
+        local ReederHome = require("koreeder_home")
 
-    -- Singleton guarantee: close any previously open KO Reeder stack first
-    -- so windows never pile up into duplicate layers.
-    KOReeder.closeAllInstances()
+        KOReeder.closeAllInstances()
 
-    local home = ReederHome:new{}
-    Config._open_stack = { home }
-    UIManager:show(home)
+        local home = ReederHome:new{}
+        Config._open_stack = { home }
+        UIManager:show(home)
 
-    local resume = Config._resume_view
-    if resume then
-        Config._resume_view = nil
-        home:openList(resume.mode, {
-            category_title = resume.category_title,
-            feed_id        = resume.feed_id,
-            feed_title     = resume.feed_title,
-            page           = resume.page,
-        })
-    end
+        local resume = Config._resume_view
+        if resume then
+            Config._resume_view = nil
+            home:openList(resume.mode, {
+                category_title = resume.category_title,
+                feed_id        = resume.feed_id,
+                feed_title     = resume.feed_title,
+                page           = resume.page,
+            })
+        end
+    end)
     return true
 end
 
