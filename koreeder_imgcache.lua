@@ -46,17 +46,14 @@ local function detectImageExt(bytes)
         return ".png"
     elseif bytes:sub(1, 4) == "GIF8" then
         return ".gif"
-    elseif bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then
-        return ".webp"
-    elseif b1 == 0x42 and b2 == 0x4D then
-        return ".bmp"
     end
+    -- Skip WebP/AVIF/SVG/BMP: MuPDF on legacy soft-float Kindle logs unknown image format (7)
     return nil
 end
 
 local function findExistingFile(hash)
     local dir = ImgCache.getCacheDir()
-    for _, ext in ipairs({ ".jpg", ".png", ".gif", ".webp", ".bmp" }) do
+    for _, ext in ipairs({ ".jpg", ".png", ".gif" }) do
         local name = hash .. ext
         if lfs.attributes(dir .. "/" .. name, "mode") == "file" then
             return name
@@ -246,7 +243,11 @@ function ImgCache.prepareHtml(html, cfg, opts)
             return ""
         end
         if src:match("^data:image/") then
-            return tag
+            -- Only keep MuPDF-safe inline data URIs (skip data:image/svg+xml or webp)
+            if src:match("^data:image/png") or src:match("^data:image/jpe?g") or src:match("^data:image/gif") then
+                return tag
+            end
+            return ""
         end
         local can_net = allow_network and (fetched < max_images)
         local filename = ImgCache.ensureCached(src, cfg, active_base_url, can_net)
