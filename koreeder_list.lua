@@ -37,6 +37,8 @@ local T             = require("koreeder_i18n").t
 local ArticleRow = InputContainer:extend{
     entry        = nil,
     show_excerpt = true,
+    select_mode  = false,
+    selected     = false,
     width        = nil,
     height       = nil,
     on_tap       = nil,
@@ -87,8 +89,12 @@ function ArticleRow:init()
     local has_excerpt = self.show_excerpt and excerpt_text ~= ""
 
     local title_max_h = math.floor(self.height * (has_excerpt and 0.44 or 0.58))
+    local title_prefix = ""
+    if self.select_mode then
+        title_prefix = self.selected and "☑ " or "☐ "
+    end
     local title_widget = TextBoxWidget:new{
-        text = self.entry.title or "(Untitled)",
+        text = title_prefix .. (self.entry.title or "(Untitled)"),
         face = title_face,
         fgcolor = title_fg,
         width = inner_w,
@@ -164,6 +170,8 @@ end
 local FeedList = InputContainer:extend{
     filter_mode           = "unread", -- "unread" | "starred" | "all" | "category" | "feed"
     unread_only           = nil,      -- nil = auto by filter_mode; true = ● unread only; false = ○ all
+    select_mode           = false,    -- multi-page batch selection mode
+    selected_ids          = nil,      -- map: [entry.id] = true (persists across pages!)
     filter_category_title = nil,
     filter_feed_id        = nil,
     filter_feed_title     = nil,
@@ -177,6 +185,7 @@ local FeedList = InputContainer:extend{
 function FeedList:init()
     self.cfg = Config.load()
     self.state = self.state or Store.load()
+    self.selected_ids = {}
     if self.unread_only == nil then
         self.unread_only = (self.filter_mode == "unread" or self.filter_mode == "category")
     end
@@ -262,7 +271,78 @@ function FeedList:_getTitle()
     return "KO Reeder"
 end
 
+function FeedList:_countSelected()
+    local n = 0
+    for _, v in pairs(self.selected_ids or {}) do
+        if v then n = n + 1 end
+    end
+    return n
+end
+
+function FeedList:enterSelectMode()
+    self.select_mode = true
+    self.selected_ids = self.selected_ids or {}
+    self:_refreshView()
+end
+
+function FeedList:exitSelectMode()
+    self.select_mode = false
+    self.selected_ids = {}
+    self:_refreshView()
+end
+
+function FeedList:toggleSelectEntry(entry_id)
+    self.selected_ids = self.selected_ids or {}
+    if self.selected_ids[entry_id] then
+        self.selected_ids[entry_id] = nil
+    else
+        self.selected_ids[entry_id] = true
+    end
+    self:_refreshView()
+end
+
+function FeedList:toggleSelectCurrentPage()
+    local items_per_page = tonumber(self.cfg.items_per_page) or 6
+    local filtered = self:_getFilteredEntries()
+    local start_idx = (self.page - 1) * items_per_page + 1
+    local end_idx = math.min(#filtered, start_idx + items_per_page - 1)
+    local all_selected = true
+    for idx = start_idx, end_idx do
+        if not self.selected_ids[filtered[idx].id] then
+            all_selected = false
+            break
+        end
+    end
+    for idx = start_idx, end_idx do
+        self.selected_ids[filtered[idx].id] = not all_selected or nil
+    end
+    self:_refreshView()
+end
+
+function FeedList:archiveSelected()
+    local ids = {}
+    for id, v in pairs(self.selected_ids or {}) do
+        if v then table.insert(ids, id) end
+    end
+    if #ids == 0 then
+        self:exitSelectMode()
+        return
+    end
+    local changed = Store.markEntriesSkipped(self.state, ids)
+    self.select_mode = false
+    self.selected_ids = {}
+    self:_flushIfOnline()
+    self:_refreshView()
+    self:_notifyParent()
+    UIManager:show(Notification:new{
+        text = string.format(T("Archived %d"), changed),
+    })
+end
+
 function FeedList:_getSubtitle(count)
+    if self.select_mode then
+        return string.format(T("Selected %d"), self:_countSelected())
+    end
     local pending = Store.countPending(self.state)
     if pending > 0 then
         return string.format(T("%d · %d pending"), count, pending)
@@ -290,59 +370,97 @@ function FeedList:_refreshView()
         close_callback = function() UIManager:close(self) end,
     }
 
-    local btn_w = math.floor(w / 6)
+    local btn_w = math.floor(w / 5)
     local icon_sz = Screen:scaleBySize(26)
-    local footer_bar = HorizontalGroup:new{
-        align = "center",
-        Button:new{
-            icon = "chevron.left",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = btn_w,
-            bordersize = 0,
-            enabled = self.page > 1,
-            callback = function() self:onPrevPage() end,
-        },
-        Button:new{
-            text = self.unread_only and "●" or "○",
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:toggleUnreadOnly() end,
-        },
-        Button:new{
-            text = string.format("%d / %d", self.page, total_pages),
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:showFilterMenu() end,
-        },
-        Button:new{
-            icon = "check",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = btn_w,
-            bordersize = 0,
-            enabled = #filtered > 0,
-            callback = function() self:markCurrentPageRead() end,
-            hold_callback = function() self:showBatchReadMenu() end,
-        },
-        Button:new{
-            icon = "cre.render.reload",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = btn_w,
-            bordersize = 0,
-            callback = function() self:syncNow() end,
-        },
-        Button:new{
-            icon = "chevron.right",
-            icon_width = icon_sz,
-            icon_height = icon_sz,
-            width = w - btn_w * 5,
-            bordersize = 0,
-            enabled = self.page < total_pages,
-            callback = function() self:onNextPage() end,
-        },
-    }
+    local footer_bar
+    if self.select_mode then
+        local sel_cnt = self:_countSelected()
+        footer_bar = HorizontalGroup:new{
+            align = "center",
+            Button:new{
+                icon = "chevron.left",
+                icon_width = icon_sz,
+                icon_height = icon_sz,
+                width = btn_w,
+                bordersize = 0,
+                enabled = self.page > 1,
+                callback = function() self:onPrevPage() end,
+            },
+            Button:new{
+                text = T("Select Page"),
+                width = btn_w,
+                bordersize = 0,
+                enabled = #filtered > 0,
+                callback = function() self:toggleSelectCurrentPage() end,
+            },
+            Button:new{
+                text = sel_cnt > 0 and string.format(T("Archive (%d)"), sel_cnt) or T("Archive"),
+                width = btn_w,
+                bordersize = 0,
+                enabled = sel_cnt > 0,
+                callback = function() self:archiveSelected() end,
+            },
+            Button:new{
+                text = T("Cancel"),
+                width = btn_w,
+                bordersize = 0,
+                callback = function() self:exitSelectMode() end,
+            },
+            Button:new{
+                icon = "chevron.right",
+                icon_width = icon_sz,
+                icon_height = icon_sz,
+                width = w - btn_w * 4,
+                bordersize = 0,
+                enabled = self.page < total_pages,
+                callback = function() self:onNextPage() end,
+            },
+        }
+    else
+        footer_bar = HorizontalGroup:new{
+            align = "center",
+            Button:new{
+                icon = "chevron.left",
+                icon_width = icon_sz,
+                icon_height = icon_sz,
+                width = btn_w,
+                bordersize = 0,
+                enabled = self.page > 1,
+                callback = function() self:onPrevPage() end,
+            },
+            Button:new{
+                text = self.unread_only and "●" or "○",
+                width = btn_w,
+                bordersize = 0,
+                callback = function() self:toggleUnreadOnly() end,
+                hold_callback = function() self:enterSelectMode() end,
+            },
+            Button:new{
+                text = string.format("%d / %d", self.page, total_pages),
+                width = btn_w,
+                bordersize = 0,
+                callback = function() self:showFilterMenu() end,
+                hold_callback = function() self:showBatchReadMenu() end,
+            },
+            Button:new{
+                icon = "cre.render.reload",
+                icon_width = icon_sz,
+                icon_height = icon_sz,
+                width = btn_w,
+                bordersize = 0,
+                callback = function() self:syncNow() end,
+            },
+            Button:new{
+                icon = "chevron.right",
+                icon_width = icon_sz,
+                icon_height = icon_sz,
+                width = w - btn_w * 4,
+                bordersize = 0,
+                enabled = self.page < total_pages,
+                callback = function() self:onNextPage() end,
+            },
+        }
+    end
 
     local sep_h = Screen:scaleBySize(1)
     local footer_h = footer_bar:getSize().h + Screen:scaleBySize(10)
@@ -370,13 +488,23 @@ function FeedList:_refreshView()
             table.insert(rows, ArticleRow:new{
                 entry = entry,
                 show_excerpt = self.cfg.show_excerpt ~= false,
+                select_mode = self.select_mode,
+                selected = self.select_mode and (self.selected_ids[entry.id] == true) or false,
                 width = w,
                 height = row_h,
                 on_tap = function()
-                    self:openArticle(filtered, captured_idx)
+                    if self.select_mode then
+                        self:toggleSelectEntry(entry.id)
+                    else
+                        self:openArticle(filtered, captured_idx)
+                    end
                 end,
                 on_hold = function(e)
-                    self:showArticleActions(e, filtered, captured_idx)
+                    if self.select_mode then
+                        self:toggleSelectEntry(e.id)
+                    else
+                        self:showArticleActions(e, filtered, captured_idx)
+                    end
                 end,
             })
             table.insert(rows, LineWidget:new{
@@ -609,14 +737,14 @@ function FeedList:showMainMenu()
             },
             {
                 {
-                    text = T("Mark Page Read"),
+                    text = T("Multi-Select"),
                     callback = function()
                         UIManager:close(dialog)
-                        self:markCurrentPageRead()
+                        self:enterSelectMode()
                     end,
                 },
                 {
-                    text = T("Batch Read"),
+                    text = T("Batch Archive"),
                     callback = function()
                         UIManager:close(dialog)
                         self:showBatchReadMenu()
@@ -662,11 +790,19 @@ function FeedList:showBatchReadMenu()
     end
     local dialog
     dialog = ButtonDialog:new{
-        title = T("Batch Read"),
+        title = T("Batch Archive"),
         buttons = {
             {
                 {
-                    text = T("Mark Page Read"),
+                    text = T("Multi-Select"),
+                    enabled = #filtered > 0,
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:enterSelectMode()
+                    end,
+                },
+                {
+                    text = T("Archive Page"),
                     enabled = unread_cnt > 0,
                     callback = function()
                         UIManager:close(dialog)
@@ -676,7 +812,7 @@ function FeedList:showBatchReadMenu()
             },
             {
                 {
-                    text = string.format(T("Mark All Read (%d)"), unread_cnt),
+                    text = string.format(T("Archive All (%d)"), unread_cnt),
                     enabled = unread_cnt > 0,
                     callback = function()
                         UIManager:close(dialog)

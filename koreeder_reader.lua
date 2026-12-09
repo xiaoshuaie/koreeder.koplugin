@@ -304,6 +304,26 @@ function ArticleReader:_currentEntry()
     return self.entries[self.index]
 end
 
+function ArticleReader:_finalizeCurrentProgress()
+    local entry = self:_currentEntry()
+    if not entry or not self.cfg.mark_read_on_open then return end
+    if entry.status == "read" then return end
+
+    local hb = self.html_widget and self.html_widget.htmlbox_widget
+    local total = (hb and hb.page_count) or 1
+    local seen = math.max(self.max_page_seen or 1, (hb and hb.page_number) or 1)
+
+    if total <= 1 or seen >= total or entry.starred then
+        -- 100% finished (or starred): true "Read" (interested)
+        Store.setEntryStatus(self.state, entry.id, "read")
+        self:_flushIfOnline()
+    else
+        -- Exited early (e.g. only 10% read, unstarred): "Archive / Skipped" (not interested)
+        Store.markEntriesSkipped(self.state, { entry.id })
+    end
+    if self.on_update then self.on_update() end
+end
+
 function ArticleReader:_openCurrent()
     local entry = self:_currentEntry()
     if not entry then
@@ -311,12 +331,17 @@ function ArticleReader:_openCurrent()
         return
     end
 
-    if self.cfg.mark_read_on_open and entry.status ~= "read" then
+    self.max_page_seen = 1
+    self:_buildLayout()
+
+    -- If single-page article (100% visible immediately), mark as true Read right away
+    local hb = self.html_widget and self.html_widget.htmlbox_widget
+    local total = (hb and hb.page_count) or 1
+    if self.cfg.mark_read_on_open and total <= 1 and entry.status ~= "read" then
         Store.setEntryStatus(self.state, entry.id, "read")
         if self.on_update then self.on_update() end
     end
 
-    self:_buildLayout()
     UIManager:setDirty(self, "full")
 end
 
@@ -406,15 +431,27 @@ function ArticleReader:_buildLayout(restore_ratio)
     }
 
     -- Hook ScrollHtmlWidget boundary handlers so side keys, tap, and vertical
-    -- swipe all advance cleanly to next/prev article at the top/bottom edge.
+    -- swipe all advance cleanly to next/prev article at the top/bottom edge,
+    -- while tracking max_page_seen for 100% Read vs. early-exit Archive.
     local orig_scroll = self.html_widget.scrollText
     self.html_widget.onScrollDown = function(hw)
         local hb = hw.htmlbox_widget
         if hb and hb.page_count and hb.page_number >= hb.page_count then
+            self.max_page_seen = hb.page_count
             self:goNextArticle()
             return true
         end
         if orig_scroll then orig_scroll(hw, 1) end
+        if hb and hb.page_number then
+            self.max_page_seen = math.max(self.max_page_seen or 1, hb.page_number)
+            if hb.page_count and self.max_page_seen >= hb.page_count then
+                local cur_e = self:_currentEntry()
+                if cur_e and self.cfg.mark_read_on_open and cur_e.status ~= "read" then
+                    Store.setEntryStatus(self.state, cur_e.id, "read")
+                    if self.on_update then self.on_update() end
+                end
+            end
+        end
         return true
     end
     self.html_widget.onScrollUp = function(hw)
@@ -512,6 +549,7 @@ function ArticleReader:onSwipe(_, ges)
 end
 
 function ArticleReader:goNextArticle()
+    self:_finalizeCurrentProgress()
     if self.index < #self.entries then
         self.index = self.index + 1
         self:_openCurrent()
@@ -521,6 +559,7 @@ function ArticleReader:goNextArticle()
 end
 
 function ArticleReader:goPrevArticle()
+    self:_finalizeCurrentProgress()
     if self.index > 1 then
         self.index = self.index - 1
         self:_openCurrent()
@@ -915,6 +954,7 @@ function ArticleReader:openInNativeReader()
 end
 
 function ArticleReader:onClose()
+    self:_finalizeCurrentProgress()
     self:_flushIfOnline()
     UIManager:close(self)
     return true

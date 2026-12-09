@@ -485,6 +485,7 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     local state = Store.load()
     Store.setEntryStatus(state, 201, "unread")
     Store.setEntryStatus(state, 202, "unread")
+    state.entries[2].starred = false
     mock_scroll_calls = {}
     mock_reader_opened = nil
 
@@ -493,10 +494,13 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
         index = 1,
         state = state,
     }
-    -- Page 1 -> Page 2 inside article 1
+    -- Page 1 -> Page 2 inside article 1 (2-page article: reaches 100% -> true Read!)
     reader:onNextPage()
     assertEq(mock_scroll_calls[1], 1, "page 1 -> page 2 via scrollText(1)")
     assertEq(reader.index, 1, "still on article 1 at page 2")
+    assertEq(state.entries[1].status, "read", "article 1 marked true read at 100%")
+    assertEq(state.pending_read["201"], true, "article 1 queued in pending_read (interested)")
+    assertEq(state.pending_skip["201"], nil, "article 1 NOT in pending_skip")
     assertEq(reader.title_bar.title, "U1", "TitleBar displays article title")
     assertTrue(reader.title_bar.subtitle:find("F2", 1, true) ~= nil, "TitleBar subtitle includes feed name")
 
@@ -505,15 +509,17 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     reader:toggleStar()
     assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "toggleStar preserves page 2 without jumping to page 1")
 
-    -- Page 2 (bottom!) -> automatically advances to article 2 and marks it read locally
+    -- Page 2 (bottom!) -> advances to article 2 (2-page article, currently on page 1 = 50% < 100%)
     reader:onScrollDown()
     assertEq(reader.index, 2, "at bottom, onScrollDown advances to article 2")
-    assertEq(state.entries[2].status, "read", "article 2 marked read locally")
-    assertEq(state.pending_read["202"], true, "article 2 queued in pending_read for offline sync")
+    assertEq(state.entries[2].status, "unread", "multi-page article 2 stays unread until finished or exited")
 
-    -- At top of article 2 (page 1), onPrevPage goes back to article 1
+    -- Leaving article 2 early on page 1 (< 100%, unstarred) -> Archive (pending_skip, NOT pending_read!)
     reader:onPrevPage()
     assertEq(reader.index, 1, "at top of article 2, onPrevPage returns to article 1")
+    assertEq(state.entries[2].status, "read", "article 2 locally marked read/archived on early exit")
+    assertEq(state.pending_skip["202"], true, "early-exit article 2 queued in pending_skip (archived)")
+    assertEq(state.pending_read["202"], nil, "early-exit article 2 NOT in pending_read")
 
     reader:openInNativeReader()
     assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "ReaderUI:showReader path")
@@ -561,15 +567,22 @@ test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", f
         assertEq(#chord, 1, "PrevPage key binding must be single key/group, not multi-key chord")
     end
 
-    -- Test batch skip (markAboveRead & markAllRead) flushes in a dedicated skip batch call
+    -- Test multi-page select mode (selection persists across pages -> archiveSelected)
     Store.setEntriesStatus(state, { 201, 202 }, "unread")
     list.unread_only = true
-    assertEq(#list:_getFilteredEntries(), 2, "2 unread before batch read")
-    list:markAboveRead(list:_getFilteredEntries(), 1)
-    assertEq(#list:_getFilteredEntries(), 1, "1 unread after markAboveRead(1)")
-    list:markAllRead()
-    assertEq(#list:_getFilteredEntries(), 0, "0 unread after markAllRead()")
+    list:enterSelectMode()
+    assertEq(list.select_mode, true, "entered select mode")
+    list:toggleSelectEntry(201)
+    list:onNextPage()
+    list:onPrevPage()
+    assertEq(list.selected_ids[201], true, "selection persists across page turns")
+    list:toggleSelectCurrentPage()
+    assertEq(list:_countSelected(), 2, "select current page selects both items")
+    list:archiveSelected()
+    assertEq(list.select_mode, false, "exited select mode after archiveSelected")
+    assertEq(#list:_getFilteredEntries(), 0, "0 unread after archiveSelected")
     assertEq(state.pending_skip["201"], true, "entry 201 queued in pending_skip")
+
     local flushed_skip_ids = nil
     local flushed_reason = nil
     local ok_f = Store.flushPending(state, {
