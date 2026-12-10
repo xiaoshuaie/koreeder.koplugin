@@ -430,11 +430,22 @@ function ArticleReader:_buildLayout(restore_ratio)
         dialog = self,
     }
 
+    -- Respect KOReader's global "Disable tap page turns" setting (prevents
+    -- accidental thumb-edge taps firing a second turn alongside Voyage side keys).
+    if G_reader_settings and G_reader_settings:isTrue("page_turns_disable_tap") then
+        if self.html_widget.setTapScrollEnabled then
+            self.html_widget:setTapScrollEnabled(false)
+        else
+            self.html_widget.ignore_taps = true
+        end
+    end
+
     -- Hook ScrollHtmlWidget boundary handlers so side keys, tap, and vertical
     -- swipe all advance cleanly to next/prev article at the top/bottom edge,
     -- while tracking max_page_seen for 100% Read vs. early-exit Archive.
     local orig_scroll = self.html_widget.scrollText
     self.html_widget.onScrollDown = function(hw)
+        if Config.shouldDebouncePageTurn(self) then return true end
         local hb = hw.htmlbox_widget
         if hb and hb.page_count and hb.page_number >= hb.page_count then
             self.max_page_seen = hb.page_count
@@ -455,6 +466,7 @@ function ArticleReader:_buildLayout(restore_ratio)
         return true
     end
     self.html_widget.onScrollUp = function(hw)
+        if Config.shouldDebouncePageTurn(self) then return true end
         local hb = hw.htmlbox_widget
         if hb and hb.page_number and hb.page_number <= 1 then
             self:goPrevArticle()
@@ -507,6 +519,12 @@ function ArticleReader:_buildLayout(restore_ratio)
             },
         },
     }
+end
+
+function ArticleReader:onKeyRepeat()
+    -- Ignore OS key-repeat so holding Kindle Voyage FSR pressure sensors
+    -- slightly too long never fires a second page turn.
+    return true
 end
 
 function ArticleReader:onScrollDown()

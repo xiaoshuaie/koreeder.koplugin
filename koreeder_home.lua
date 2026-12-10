@@ -650,7 +650,12 @@ function ReederHome:triggerServerRefresh()
     end)
 end
 
+function ReederHome:onKeyRepeat()
+    return true
+end
+
 function ReederHome:onNextPage()
+    if Config.shouldDebouncePageTurn(self) then return true end
     local _, _, _, folders = self:_computeStats()
     local total_pages = math.max(1, math.ceil(#folders / (self.folders_per_page or 1)))
     if self.page < total_pages then
@@ -661,6 +666,7 @@ function ReederHome:onNextPage()
 end
 
 function ReederHome:onPrevPage()
+    if Config.shouldDebouncePageTurn(self) then return true end
     if self.page > 1 then
         self.page = self.page - 1
         self:_refreshView()

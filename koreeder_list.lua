@@ -937,7 +937,12 @@ function FeedList:triggerServerRefresh()
     end)
 end
 
+function FeedList:onKeyRepeat()
+    return true
+end
+
 function FeedList:onNextPage()
+    if Config.shouldDebouncePageTurn(self) then return true end
     local items_per_page = tonumber(self.cfg.items_per_page) or 6
     local filtered = self:_getFilteredEntries()
     local total_pages = math.max(1, math.ceil(#filtered / items_per_page))
@@ -949,6 +954,7 @@ function FeedList:onNextPage()
 end
 
 function FeedList:onPrevPage()
+    if Config.shouldDebouncePageTurn(self) then return true end
     if self.page > 1 then
         self.page = self.page - 1
         self:_refreshView()

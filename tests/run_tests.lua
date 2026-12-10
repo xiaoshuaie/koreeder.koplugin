@@ -489,6 +489,11 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     mock_scroll_calls = {}
     mock_reader_opened = nil
 
+    local fake_now = 1000.0
+    Config._clock = function()
+        fake_now = fake_now + 1.0
+        return fake_now
+    end
     local reader = ArticleReader:new{
         entries = state.entries,
         index = 1,
@@ -536,6 +541,7 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     f:close()
     assertTrue(html_content:find('<meta charset="utf-8"/>', 1, true) ~= nil, "UTF-8 meta tag present")
     assertTrue(html_content:find("<h1>U1</h1>", 1, true) ~= nil, "article title present")
+    Config._clock = nil
 end)
 
 test("ui: FeedList category filter, ArticleRow paintTo, and SettingsUI smoke", function()
@@ -676,6 +682,11 @@ test("reader: custom .ttf font staged to _active_font.ttf and preserved by ImgCa
     Config.set("reader_font_family", fake_font)
     local ArticleReader = require("koreeder_reader")
     local state = Store.load()
+    local fake_now = 1000.0
+    Config._clock = function()
+        fake_now = fake_now + 1.0
+        return fake_now
+    end
     local reader = ArticleReader:new{
         entries = state.entries,
         index = 1,
@@ -691,6 +702,55 @@ test("reader: custom .ttf font staged to _active_font.ttf and preserved by ImgCa
     assertTrue(check_f ~= nil, "_active_font.ttf preserved after ImgCache.clearAll()")
     check_f:close()
     Config.set("reader_font_family", "default")
+end)
+
+test("reader/list: page-turn debounce, onKeyRepeat swallow, and page_turns_disable_tap", function()
+    local ArticleReader = require("koreeder_reader")
+    local FeedList = require("koreeder_list")
+    local ReederHome = require("koreeder_home")
+
+    -- 1. Respect global page_turns_disable_tap on ScrollHtmlWidget
+    G_reader_settings = {
+        isTrue = function(_, k) return k == "page_turns_disable_tap" end,
+        readSetting = function() return nil end,
+    }
+    local state = Store.load()
+    local now = 500.0
+    Config._clock = function() return now end
+
+    local reader = ArticleReader:new{
+        entries = state.entries,
+        index = 1,
+        state = state,
+    }
+    assertEq(reader.html_widget.ignore_taps, true, "ScrollHtmlWidget disables tap turns when page_turns_disable_tap is true")
+    assertEq(reader:onKeyRepeat(), true, "ArticleReader swallows KeyRepeat")
+    assertEq(reader.html_widget.htmlbox_widget.page_number, 1, "KeyRepeat did not advance page")
+
+    -- 2. Rapid double press within 0.10s (< 0.28s debounce) only turns 1 page
+    reader:onNextPage()
+    assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "first press advances to page 2")
+    now = now + 0.10
+    reader:onNextPage()
+    assertEq(reader.index, 1, "bounce press 100ms later is debounced (stays on article 1)")
+    assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "bounce press 100ms later stays on page 2")
+
+    -- 3. Intentional press 0.35s later advances normally to next article
+    now = now + 0.35
+    reader:onNextPage()
+    assertEq(reader.index, 2, "press 350ms later advances to article 2")
+
+    -- 4. FeedList & ReederHome also swallow KeyRepeat and debounce rapid page turns
+    local list_view = FeedList:new{
+        state = state,
+        filter_mode = "all",
+    }
+    assertEq(list_view:onKeyRepeat(), true, "FeedList swallows KeyRepeat")
+    local home_view = ReederHome:new{ state = state }
+    assertEq(home_view:onKeyRepeat(), true, "ReederHome swallows KeyRepeat")
+
+    Config._clock = nil
+    G_reader_settings = nil
 end)
 
 -- Cleanup temp dir

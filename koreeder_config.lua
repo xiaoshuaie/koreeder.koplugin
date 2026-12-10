@@ -87,4 +87,33 @@ function Config.isConfigured(cfg)
     return (cfg.username and cfg.username ~= "" and cfg.password and cfg.password ~= "")
 end
 
+Config.PAGE_TURN_DEBOUNCE_SEC = 0.28
+
+local _ok_socket, _socket = pcall(require, "socket")
+
+function Config.nowSec()
+    if Config._clock then
+        return Config._clock()
+    end
+    if _ok_socket and _socket and _socket.gettime then
+        return _socket.gettime()
+    end
+    return os.time()
+end
+
+-- Returns true if the page-turn event arrived within min_interval seconds of
+-- the previous accepted page turn on `owner` (mitigates Kindle Voyage
+-- WhisperTouch FSR bounce & simultaneous bezel-key + screen-edge-tap).
+function Config.shouldDebouncePageTurn(owner, min_interval)
+    if not owner then return false end
+    local interval = min_interval or Config.PAGE_TURN_DEBOUNCE_SEC
+    local now = Config.nowSec()
+    local last = owner._last_page_turn_ts
+    if last and (now - last) >= 0 and (now - last) < interval then
+        return true
+    end
+    owner._last_page_turn_ts = now
+    return false
+end
+
 return Config
