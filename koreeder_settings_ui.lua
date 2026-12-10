@@ -11,10 +11,22 @@ local UIManager        = require("ui/uimanager")
 
 local Config   = require("koreeder_config")
 local API      = require("koreeder_api")
+local Store    = require("koreeder_store")
 local ImgCache = require("koreeder_imgcache")
 local T        = require("koreeder_i18n").t
 
 local SettingsUI = {}
+
+local function formatBytes(bytes)
+    bytes = tonumber(bytes) or 0
+    if bytes < 1024 then
+        return "0K"
+    elseif bytes < 1024 * 1024 then
+        return string.format("%dK", math.floor(bytes / 1024 + 0.5))
+    else
+        return string.format("%.1fM", bytes / (1024 * 1024))
+    end
+end
 
 function SettingsUI.showAdvancedServerDialog(on_back)
     local cfg = Config.load()
@@ -160,7 +172,9 @@ end
 function SettingsUI.showMenu(on_changed)
     local cfg = Config.load()
     local img_count, img_bytes = ImgCache.getStats()
-    local img_mb = img_bytes / (1024 * 1024)
+    local _, body_bytes = Store.getBodiesStats()
+    local total_cache_str = formatBytes(img_bytes + body_bytes)
+    local img_cache_str = formatBytes(img_bytes)
     local dialog
     local function reopen()
         UIManager:close(dialog)
@@ -185,7 +199,7 @@ function SettingsUI.showMenu(on_changed)
     end
 
     dialog = ButtonDialog:new{
-        title = T("Settings"),
+        title = string.format(T("Settings · Cache %s"), total_cache_str),
         buttons = {
             {
                 {
@@ -302,7 +316,7 @@ function SettingsUI.showMenu(on_changed)
                     end,
                 },
                 {
-                    text = string.format(T("Clear (%d · %.1fM)"), img_count, img_mb),
+                    text = string.format(T("Clear Imgs (%d · %s)"), img_count, img_cache_str),
                     callback = function()
                         ImgCache.clearAll()
                         reopen()

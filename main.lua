@@ -18,6 +18,22 @@ function KOReeder:init()
     if self.ui and self.ui.active_widgets then
         table.insert(self.ui.active_widgets, self)
     end
+
+    -- Wrap ReaderStatus:onEndOfBook so KO Reeder intercepts EndOfBook BEFORE
+    -- KOReader's built-in "End of document" popup — ONLY when viewing a KO Reeder
+    -- exported article; normal books pass through completely untouched.
+    if self.ui and self.ui.status and self.ui.status.onEndOfBook
+        and not self.ui.status._koreeder_wrapped then
+        local orig_end_of_book = self.ui.status.onEndOfBook
+        self.ui.status._koreeder_wrapped = true
+        self.ui.status.onEndOfBook = function(status_self, ...)
+            if self:_isViewingNativeArticle() then
+                local handled = self:onEndOfBook()
+                if handled then return true end
+            end
+            return orig_end_of_book(status_self, ...)
+        end
+    end
 end
 
 function KOReeder:onDispatcherRegisterActions()

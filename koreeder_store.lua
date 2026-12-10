@@ -466,4 +466,27 @@ function Store.sync(state, api, cfg, on_progress)
     return true, nil
 end
 
+function Store.getBodiesStats()
+    local dir = getBodiesDir()
+    local count = 0
+    local bytes = 0
+    local ok, iter, st = pcall(lfs.dir, dir)
+    if ok then
+        for name in iter, st do
+            if name ~= "." and name ~= ".." then
+                local attr = lfs.attributes(dir .. "/" .. name)
+                if attr and attr.mode == "file" then
+                    count = count + 1
+                    bytes = bytes + (attr.size or 0)
+                end
+            end
+        end
+    end
+    local idx_attr = lfs.attributes(getIndexPath())
+    if idx_attr and idx_attr.size then
+        bytes = bytes + idx_attr.size
+    end
+    return count, bytes
+end
+
 return Store

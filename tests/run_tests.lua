@@ -774,29 +774,48 @@ test("native reader: EndOfBook double-press advances article, ignores normal boo
     })
     assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "opened article 1 in native reader")
 
-    -- 1. Normal non-KO-Reeder book: onEndOfBook returns false (does not interfere!)
+    -- 1. Normal non-KO-Reeder book: status.onEndOfBook passes through to KOReader's original handler
+    local orig_eob_called = 0
+    local normal_status = {
+        onEndOfBook = function()
+            orig_eob_called = orig_eob_called + 1
+            return true
+        end,
+    }
     local normal_plugin = KOReeder:new{
         ui = {
             menu = { registerToMainMenu = function() end },
+            status = normal_status,
             document = { file = "/mnt/us/documents/normal_book.epub" },
         },
     }
-    assertEq(normal_plugin:onEndOfBook(), false, "normal book EndOfBook untouched")
+    normal_status:onEndOfBook()
+    assertEq(orig_eob_called, 1, "normal book EndOfBook passes through untouched to ReaderStatus")
 
-    -- 2. KO Reeder article: 1st EndOfBook confirms, 2nd EndOfBook switches to article 2
+    -- 2. KO Reeder article: wrapped ReaderStatus:onEndOfBook intercepts BEFORE native popup!
+    local rss_orig_called = 0
+    local rss_status = {
+        onEndOfBook = function()
+            rss_orig_called = rss_orig_called + 1
+            return true
+        end,
+    }
     local rss_plugin = KOReeder:new{
         ui = {
             menu = { registerToMainMenu = function() end },
+            status = rss_status,
             document = { file = mock_reader_opened },
         },
     }
     mock_reader_opened = nil
-    assertEq(rss_plugin:onEndOfBook(), true, "1st EndOfBook intercepted")
+    assertEq(rss_status:onEndOfBook(), true, "1st EndOfBook intercepted via ReaderStatus wrapper")
+    assertEq(rss_orig_called, 0, "native EndOfBook popup NOT triggered on KO Reeder article")
     assertEq(mock_reader_opened, nil, "1st EndOfBook does not jump yet")
     assertEq(Config._native_session.index, 1, "still on article 1 after 1st press")
 
     now = now + 0.5
-    assertEq(rss_plugin:onEndOfBook(), true, "2nd EndOfBook intercepted")
+    assertEq(rss_status:onEndOfBook(), true, "2nd EndOfBook intercepted via ReaderStatus wrapper")
+    assertEq(rss_orig_called, 0, "native EndOfBook popup still NOT triggered")
     assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_202%.html$") ~= nil, "2nd EndOfBook seamlessly switches to article 2")
     assertEq(Config._native_session.index, 2, "session index updated to 2")
 

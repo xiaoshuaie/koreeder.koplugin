@@ -106,6 +106,7 @@ local ZH = {
 
     -- Settings
     ["Settings"]           = "设置",
+    ["Settings · Cache %s"]= "设置 · 本地缓存 %s",
     ["Server Settings"]    = "服务器设置",
     ["Server URL *"]       = "服务器地址 *",
     ["Fallback URL (optional)"] = "备用地址 (可选，留空即可)",
@@ -129,6 +130,7 @@ local ZH = {
     ["Font Size: %d"]      = "正文字号: %d",
     ["Cache Imgs: "]       = "同步缓存图: ",
     ["Clear (%d · %.1fM)"] = "清缓存 (%d · %.1fM)",
+    ["Clear Imgs (%d · %s)"] = "清图缓存 (%d · %s)",
     ["Language: "]         = "语言: ",
     ["Auto"]               = "自动",
 }
