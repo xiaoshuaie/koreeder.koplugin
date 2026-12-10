@@ -332,6 +332,7 @@ function ArticleReader:_openCurrent()
     end
 
     self.max_page_seen = 1
+    self._end_confirm_ts = nil
     self:_buildLayout()
 
     -- If single-page article (100% visible immediately), mark as true Read right away
@@ -449,9 +450,31 @@ function ArticleReader:_buildLayout(restore_ratio)
         local hb = hw.htmlbox_widget
         if hb and hb.page_count and hb.page_number >= hb.page_count then
             self.max_page_seen = hb.page_count
-            self:goNextArticle()
+            local cur_e = self:_currentEntry()
+            if cur_e and self.cfg.mark_read_on_open and cur_e.status ~= "read" then
+                Store.setEntryStatus(self.state, cur_e.id, "read")
+                if self.on_update then self.on_update() end
+            end
+            if self.index < #self.entries then
+                local now = Config.nowSec()
+                local win = Config.END_CONFIRM_WINDOW_SEC or 4.0
+                if self._end_confirm_ts and (now - self._end_confirm_ts) >= 0 and (now - self._end_confirm_ts) <= win then
+                    self._end_confirm_ts = nil
+                    self:goNextArticle()
+                else
+                    self._end_confirm_ts = now
+                    UIManager:show(Notification:new{
+                        text = T("End of article · Press again for next"),
+                        timeout = 2,
+                    })
+                end
+            else
+                self._end_confirm_ts = nil
+                UIManager:show(Notification:new{ text = T("Last article") })
+            end
             return true
         end
+        self._end_confirm_ts = nil
         if orig_scroll then orig_scroll(hw, 1) end
         if hb and hb.page_number then
             self.max_page_seen = math.max(self.max_page_seen or 1, hb.page_number)
@@ -467,6 +490,7 @@ function ArticleReader:_buildLayout(restore_ratio)
     end
     self.html_widget.onScrollUp = function(hw)
         if Config.shouldDebouncePageTurn(self) then return true end
+        self._end_confirm_ts = nil
         local hb = hw.htmlbox_widget
         if hb and hb.page_number and hb.page_number <= 1 then
             self:goPrevArticle()
@@ -863,7 +887,12 @@ local function pruneExportedArticles(dir, keep_max)
             local path = dir .. "/" .. name
             local attr = lfs.attributes(path)
             if attr and attr.mode == "file" then
-                table.insert(files, { path = path, mtime = attr.modification or 0 })
+                -- Preserve any article that has a KOReader .sdr sidecar (highlights/notes)
+                local sdr_path = path:gsub("%.html$", ".sdr")
+                local sdr_attr = lfs.attributes(sdr_path)
+                if not (sdr_attr and sdr_attr.mode == "directory") then
+                    table.insert(files, { path = path, mtime = attr.modification or 0 })
+                end
             end
         end
     end
@@ -874,24 +903,22 @@ local function pruneExportedArticles(dir, keep_max)
     end
 end
 
--- Export current article to a standalone UTF-8 HTML file and open in KOReader's
--- native crengine ReaderUI (unlocks custom Chinese fonts, offline StarDict
--- dictionaries, highlights, and Assistant AI).
-function ArticleReader:openInNativeReader()
-    local entry = self:_currentEntry()
-    if not entry then return end
+-- Export an article to a standalone UTF-8 HTML file under koreeder/articles/.
+function ArticleReader.exportEntryToHtml(entry, cfg)
+    if not entry then return nil end
+    cfg = cfg or Config.load()
 
     local articles_dir = Config.getBaseDir() .. "/articles"
     lfs.mkdir(articles_dir)
     pcall(pruneExportedArticles, articles_dir, 30)
 
     local body = Store.getEntryContent(entry)
-    if not self.cfg.show_images then
+    if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
         body = body:gsub("<figure.-</figure>", "")
     else
-        body = ImgCache.prepareHtml(body, self.cfg, {
+        body = ImgCache.prepareHtml(body, cfg, {
             allow_network = NetworkMgr:isOnline(),
             max_images = 16,
             active_base_url = API.last_active_url,
@@ -934,30 +961,58 @@ function ArticleReader:openInNativeReader()
     local html_path = string.format("%s/article_%s.html", articles_dir, tostring(entry.id or os.time()))
     local f = io.open(html_path, "wb")
     if not f then
-        UIManager:show(InfoMessage:new{ text = T("Failed to export HTML.") })
-        return
+        return nil
     end
     f:write(html)
     f:close()
+    return html_path
+end
+
+-- Export & open an article in KOReader's native crengine ReaderUI (unlocks
+-- highlights, notes, offline dictionaries, LocalSend, AI plugins, and native
+-- fonts). Keeps session state so EndOfBook double-press advances to next article
+-- and QuickMenu -> KO Reeder returns straight to the article list.
+function ArticleReader.openEntryInNativeReader(entry, opts)
+    opts = opts or {}
+    local cfg = opts.cfg or Config.load()
+    local html_path = ArticleReader.exportEntryToHtml(entry, cfg)
+    if not html_path then
+        UIManager:show(InfoMessage:new{ text = T("Failed to export HTML.") })
+        return false
+    end
 
     -- Opening in native KOReader Reader is a strong interest signal -> mark as true Read
-    if self.cfg.mark_read_on_open and entry.status ~= "read" then
-        Store.setEntryStatus(self.state, entry.id, "read")
-        if self.on_update then self.on_update() end
+    if opts.state and cfg.mark_read_on_open and entry.status ~= "read" then
+        Store.setEntryStatus(opts.state, entry.id, "read")
+        if opts.on_update then opts.on_update() end
     end
 
-    -- Save current folder/page so returning from native Reader restores exact context
-    Config._resume_view = self.resume_view
-    self:_flushIfOnline()
-    -- Guard against main.lua onCloseDocument() firing while replacing an older article in ReaderUI
+    -- Persist list resume context & native reading session (for EndOfBook next article)
+    if opts.resume_view then
+        Config._resume_view = opts.resume_view
+    end
+    if opts.entries and opts.index then
+        Config._native_session = {
+            entries     = opts.entries,
+            index       = opts.index,
+            state       = opts.state,
+            resume_view = opts.resume_view or Config._resume_view,
+        }
+    end
+
+    -- Silently push queued mutations if Wi-Fi is already connected
+    if opts.state and Store.countPending(opts.state) > 0
+        and NetworkMgr:isOnline() and Config.isConfigured(cfg) then
+        pcall(Store.flushPending, opts.state, API, cfg)
+    end
+
     Config._switching_native = true
 
-    if self.on_close_all then
-        self.on_close_all()
-    else
-        UIManager:close(self)
+    if opts.close_ui then
+        opts.close_ui()
     end
 
+    local show_hint = opts.show_hint ~= false
     UIManager:scheduleIn(0.1, function()
         local ReaderUI = require("apps/reader/readerui")
         if ReaderUI.instance and ReaderUI.instance.switchDocument then
@@ -968,13 +1023,36 @@ function ArticleReader:openInNativeReader()
         UIManager:scheduleIn(0.6, function()
             Config._switching_native = false
         end)
-        UIManager:scheduleIn(0.3, function()
-            UIManager:show(Notification:new{
-                text = T("Top edge to exit · Hold top-left → KO Reeder"),
-                timeout = 3,
-            })
-        end)
+        if show_hint then
+            UIManager:scheduleIn(0.3, function()
+                UIManager:show(Notification:new{
+                    text = T("Top edge to exit · Hold top-left → KO Reeder"),
+                    timeout = 3,
+                })
+            end)
+        end
     end)
+    return true
+end
+
+function ArticleReader:openInNativeReader()
+    local entry = self:_currentEntry()
+    if not entry then return end
+    ArticleReader.openEntryInNativeReader(entry, {
+        cfg         = self.cfg,
+        entries     = self.entries,
+        index       = self.index,
+        state       = self.state,
+        resume_view = self.resume_view,
+        on_update   = self.on_update,
+        close_ui    = function()
+            if self.on_close_all then
+                self.on_close_all()
+            else
+                UIManager:close(self)
+            end
+        end,
+    })
 end
 
 function ArticleReader:onClose()

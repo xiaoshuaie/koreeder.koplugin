@@ -27,6 +27,96 @@ function KOReeder:onDispatcherRegisterActions()
         title = _("KO Reeder (Miniflux)"),
         general = true,
     })
+    Dispatcher:registerAction("koreeder_next_article", {
+        category = "none",
+        event = "KOReederNextArticle",
+        title = _("KO Reeder: Next Article"),
+        reader = true,
+    })
+    Dispatcher:registerAction("koreeder_prev_article", {
+        category = "none",
+        event = "KOReederPrevArticle",
+        title = _("KO Reeder: Prev Article"),
+        reader = true,
+    })
+end
+
+function KOReeder:_isViewingNativeArticle()
+    local doc = self.ui and self.ui.document
+    local file = doc and doc.file
+    if type(file) ~= "string" then return false end
+    return file:match("/koreeder/articles/article_[^/]+%.html$") ~= nil
+end
+
+function KOReeder:_stepNativeArticle(delta)
+    local Config = require("koreeder_config")
+    local session = Config._native_session
+    if not session or not session.entries then return false end
+    local target = (session.index or 1) + delta
+    local Notification = require("ui/widget/notification")
+    local T = require("koreeder_i18n").t
+    if target < 1 then
+        UIManager:show(Notification:new{ text = T("First article") })
+        return true
+    end
+    if target > #session.entries then
+        UIManager:show(Notification:new{ text = T("Last article") })
+        return true
+    end
+    local ArticleReader = require("koreeder_reader")
+    ArticleReader.openEntryInNativeReader(session.entries[target], {
+        entries     = session.entries,
+        index       = target,
+        state       = session.state,
+        resume_view = session.resume_view,
+        show_hint   = false,
+    })
+    return true
+end
+
+function KOReeder:onKOReederNextArticle()
+    if not self:_isViewingNativeArticle() then return false end
+    self._native_end_ts = nil
+    return self:_stepNativeArticle(1)
+end
+
+function KOReeder:onKOReederPrevArticle()
+    if not self:_isViewingNativeArticle() then return false end
+    self._native_end_ts = nil
+    return self:_stepNativeArticle(-1)
+end
+
+-- When reading a KO Reeder article in KOReader's native ReaderUI, require 2
+-- Next-Page presses at the end of the article to seamlessly advance to the
+-- next RSS article (suppresses KOReader's default End-of-Book popup).
+function KOReeder:onEndOfBook()
+    if not self:_isViewingNativeArticle() then return false end
+    local Config = require("koreeder_config")
+    local session = Config._native_session
+    if not session or not session.entries then return false end
+    if Config.shouldDebouncePageTurn(self) then return true end
+
+    local Notification = require("ui/widget/notification")
+    local T = require("koreeder_i18n").t
+    if (session.index or 1) >= #session.entries then
+        self._native_end_ts = nil
+        UIManager:show(Notification:new{ text = T("Last article") })
+        return true
+    end
+
+    local now = Config.nowSec()
+    local win = Config.END_CONFIRM_WINDOW_SEC or 4.0
+    if self._native_end_ts and (now - self._native_end_ts) >= 0 and (now - self._native_end_ts) <= win then
+        self._native_end_ts = nil
+        return self:_stepNativeArticle(1)
+    end
+
+    self._native_end_ts = now
+    UIManager:show(Notification:new{
+        text = T("End of article · Press again for next"),
+        timeout = 2,
+    })
+    return true
 end
 
 function KOReeder.closeAllInstances()

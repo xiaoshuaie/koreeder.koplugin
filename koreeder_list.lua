@@ -544,19 +544,45 @@ function FeedList:_refreshView()
     UIManager:setDirty(self, "ui")
 end
 
-function FeedList:openArticle(filtered_list, idx)
+function FeedList:openArticle(filtered_list, idx, force_builtin)
+    local resume_view = {
+        mode           = self.filter_mode,
+        category_title = self.filter_category_title,
+        feed_id        = self.filter_feed_id,
+        feed_title     = self.filter_feed_title,
+        page           = self.page,
+    }
+    if self.cfg.open_in_native_by_default and not force_builtin then
+        local entry = filtered_list and filtered_list[idx]
+        if entry then
+            ArticleReader.openEntryInNativeReader(entry, {
+                cfg         = self.cfg,
+                entries     = filtered_list,
+                index       = idx,
+                state       = self.state,
+                resume_view = resume_view,
+                on_update   = function()
+                    self:_refreshView()
+                    self:_notifyParent()
+                end,
+                close_ui    = function()
+                    if self.on_close_all then
+                        self.on_close_all()
+                    else
+                        UIManager:close(self)
+                    end
+                end,
+            })
+            return
+        end
+    end
+
     local reader
     reader = ArticleReader:new{
         entries = filtered_list,
         index = idx,
         state = self.state,
-        resume_view = {
-            mode           = self.filter_mode,
-            category_title = self.filter_category_title,
-            feed_id        = self.filter_feed_id,
-            feed_title     = self.filter_feed_title,
-            page           = self.page,
-        },
+        resume_view = resume_view,
         on_update = function()
             self:_refreshView()
             self:_notifyParent()
@@ -612,6 +638,41 @@ function FeedList:showArticleActions(entry, filtered_list, idx)
                 },
             },
             {
+                {
+                    text = self.cfg.open_in_native_by_default and T("Quick Preview") or T("Native Reader"),
+                    enabled = filtered_list ~= nil and idx ~= nil,
+                    callback = function()
+                        UIManager:close(dialog)
+                        if self.cfg.open_in_native_by_default then
+                            self:openArticle(filtered_list, idx, true)
+                        else
+                            ArticleReader.openEntryInNativeReader(entry, {
+                                cfg         = self.cfg,
+                                entries     = filtered_list,
+                                index       = idx,
+                                state       = self.state,
+                                resume_view = {
+                                    mode           = self.filter_mode,
+                                    category_title = self.filter_category_title,
+                                    feed_id        = self.filter_feed_id,
+                                    feed_title     = self.filter_feed_title,
+                                    page           = self.page,
+                                },
+                                on_update   = function()
+                                    self:_refreshView()
+                                    self:_notifyParent()
+                                end,
+                                close_ui    = function()
+                                    if self.on_close_all then
+                                        self.on_close_all()
+                                    else
+                                        UIManager:close(self)
+                                    end
+                                end,
+                            })
+                        end
+                    end,
+                },
                 {
                     text = T("Mark Above Read"),
                     enabled = filtered_list ~= nil and idx ~= nil,

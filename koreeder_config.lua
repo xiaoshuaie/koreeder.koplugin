@@ -25,9 +25,10 @@ Config.DEFAULTS = {
     image_cache_entries  = 10,
     image_cache_max_mb   = 40,
     show_excerpt         = true,
-    hide_empty_folders   = true,
-    mark_read_on_open    = true,
-    reader_font_size     = 22,
+    hide_empty_folders        = true,
+    mark_read_on_open         = true,
+    open_in_native_by_default = false,
+    reader_font_size          = 22,
     reader_line_height   = 1.55,
     reader_font_family   = "default",
     list_font_size       = 18,
@@ -88,6 +89,7 @@ function Config.isConfigured(cfg)
 end
 
 Config.PAGE_TURN_DEBOUNCE_SEC = 0.28
+Config.END_CONFIRM_WINDOW_SEC = 4.0
 
 local _ok_socket, _socket = pcall(require, "socket")
 

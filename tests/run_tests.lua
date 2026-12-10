@@ -514,9 +514,11 @@ test("ui: ArticleReader scrollText, bottom auto-next + offline mark-read, and na
     reader:toggleStar()
     assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "toggleStar preserves page 2 without jumping to page 1")
 
-    -- Page 2 (bottom!) -> advances to article 2 (2-page article, currently on page 1 = 50% < 100%)
+    -- Page 2 (bottom!): 1st press shows end-of-article confirm, 2nd press advances to article 2
     reader:onScrollDown()
-    assertEq(reader.index, 2, "at bottom, onScrollDown advances to article 2")
+    assertEq(reader.index, 1, "at bottom, 1st press confirms end-of-article without jumping")
+    reader:onScrollDown()
+    assertEq(reader.index, 2, "at bottom, 2nd press advances to article 2")
     assertEq(state.entries[2].status, "unread", "multi-page article 2 stays unread until finished or exited")
 
     -- Leaving article 2 early on page 1 (< 100%, unstarred) -> Archive (pending_skip, NOT pending_read!)
@@ -735,10 +737,13 @@ test("reader/list: page-turn debounce, onKeyRepeat swallow, and page_turns_disab
     assertEq(reader.index, 1, "bounce press 100ms later is debounced (stays on article 1)")
     assertEq(reader.html_widget.htmlbox_widget.page_number, 2, "bounce press 100ms later stays on page 2")
 
-    -- 3. Intentional press 0.35s later advances normally to next article
+    -- 3. Intentional press 0.35s later at bottom: 1st press confirms, 2nd press advances to article 2
     now = now + 0.35
     reader:onNextPage()
-    assertEq(reader.index, 2, "press 350ms later advances to article 2")
+    assertEq(reader.index, 1, "1st press at bottom shows confirm and stays on article 1")
+    now = now + 0.35
+    reader:onNextPage()
+    assertEq(reader.index, 2, "2nd press at bottom advances to article 2")
 
     -- 4. FeedList & ReederHome also swallow KeyRepeat and debounce rapid page turns
     local list_view = FeedList:new{
@@ -751,6 +756,70 @@ test("reader/list: page-turn debounce, onKeyRepeat swallow, and page_turns_disab
 
     Config._clock = nil
     G_reader_settings = nil
+end)
+
+test("native reader: EndOfBook double-press advances article, ignores normal books, preserves .sdr notes", function()
+    local KOReeder = require("main")
+    local ArticleReader = require("koreeder_reader")
+    local state = Store.load()
+    local now = 2000.0
+    Config._clock = function() return now end
+
+    -- Seed a native reading session at article 1 of 2
+    ArticleReader.openEntryInNativeReader(state.entries[1], {
+        entries = state.entries,
+        index = 1,
+        state = state,
+        resume_view = { mode = "unread", page = 1 },
+    })
+    assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_201%.html$") ~= nil, "opened article 1 in native reader")
+
+    -- 1. Normal non-KO-Reeder book: onEndOfBook returns false (does not interfere!)
+    local normal_plugin = KOReeder:new{
+        ui = {
+            menu = { registerToMainMenu = function() end },
+            document = { file = "/mnt/us/documents/normal_book.epub" },
+        },
+    }
+    assertEq(normal_plugin:onEndOfBook(), false, "normal book EndOfBook untouched")
+
+    -- 2. KO Reeder article: 1st EndOfBook confirms, 2nd EndOfBook switches to article 2
+    local rss_plugin = KOReeder:new{
+        ui = {
+            menu = { registerToMainMenu = function() end },
+            document = { file = mock_reader_opened },
+        },
+    }
+    mock_reader_opened = nil
+    assertEq(rss_plugin:onEndOfBook(), true, "1st EndOfBook intercepted")
+    assertEq(mock_reader_opened, nil, "1st EndOfBook does not jump yet")
+    assertEq(Config._native_session.index, 1, "still on article 1 after 1st press")
+
+    now = now + 0.5
+    assertEq(rss_plugin:onEndOfBook(), true, "2nd EndOfBook intercepted")
+    assertTrue(mock_reader_opened ~= nil and mock_reader_opened:match("article_202%.html$") ~= nil, "2nd EndOfBook seamlessly switches to article 2")
+    assertEq(Config._native_session.index, 2, "session index updated to 2")
+
+    -- 3. Articles with .sdr sidecar directory are NEVER pruned even when > 30 files exist
+    local articles_dir = Config.getBaseDir() .. "/articles"
+    local noted_html = articles_dir .. "/article_99999.html"
+    local noted_sdr = articles_dir .. "/article_99999.sdr"
+    local nf = assert(io.open(noted_html, "wb"))
+    nf:write("<html><body>noted</body></html>")
+    nf:close()
+    os.execute("mkdir -p " .. noted_sdr)
+    for i = 1, 35 do
+        local p = string.format("%s/article_tmp_%02d.html", articles_dir, i)
+        local tf = assert(io.open(p, "wb"))
+        tf:write("<html><body>tmp</body></html>")
+        tf:close()
+    end
+    ArticleReader.exportEntryToHtml(state.entries[1], Config.load())
+    local check_noted = io.open(noted_html, "rb")
+    assertTrue(check_noted ~= nil, "noted article with .sdr preserved by pruneExportedArticles")
+    check_noted:close()
+
+    Config._clock = nil
 end)
 
 -- Cleanup temp dir

@@ -246,6 +246,15 @@ function SettingsUI.showMenu(on_changed)
             },
             {
                 {
+                    text = T("Default Native: ") .. (cfg.open_in_native_by_default and T("On") or T("Off")),
+                    callback = function()
+                        Config.set("open_in_native_by_default", not cfg.open_in_native_by_default)
+                        reopen()
+                    end,
+                },
+            },
+            {
+                {
                     text = string.format(T("Per Page: %d"), cfg.items_per_page),
                     callback = function()
                         UIManager:close(dialog)
