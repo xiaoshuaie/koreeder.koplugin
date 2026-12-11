@@ -145,16 +145,26 @@ function API.fetchFeeds(cfg)
     return request(cfg, "GET", "/v1/feeds")
 end
 
+function API.fetchFeedCounters(cfg)
+    return request(cfg, "GET", "/v1/feeds/counters")
+end
+
 function API.fetchUnreadEntries(cfg, opts)
     opts = opts or {}
-    local limit = tonumber(opts.limit) or 200
+    local limit = tonumber(opts.limit) or 100
     local offset = tonumber(opts.offset) or 0
+    local base_path = opts.feed_id
+        and string.format("/v1/feeds/%d/entries", tonumber(opts.feed_id))
+        or  "/v1/entries"
     local path = string.format(
-        "/v1/entries?status=unread&order=published_at&direction=desc&limit=%d&offset=%d",
-        limit, offset
+        "%s?status=unread&globally_visible=true&order=published_at&direction=desc&limit=%d&offset=%d",
+        base_path, limit, offset
     )
     if opts.published_after and tonumber(opts.published_after) and tonumber(opts.published_after) > 0 then
         path = path .. string.format("&published_after=%d", math.floor(tonumber(opts.published_after)))
+    end
+    if opts.after_entry_id and tonumber(opts.after_entry_id) and tonumber(opts.after_entry_id) > 0 then
+        path = path .. string.format("&after_entry_id=%d", math.floor(tonumber(opts.after_entry_id)))
     end
     return request(cfg, "GET", path)
 end

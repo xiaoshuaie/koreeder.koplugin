@@ -360,8 +360,13 @@ function Store.countPending(state)
     return n
 end
 
--- Perform a full time-windowed paginated sync:
--- push pending read/star -> pull unread (within sync_days, paginated) + starred + feeds.
+-- Perform an incremental (or full initial) time-windowed sliding-queue sync:
+-- 1. Push pending read/unread/skip/star mutations
+-- 2. If local cache exists & server supports /v1/feeds/counters, pull ONLY new
+--    entries (after_entry_id) + drop feeds cleared on server (e.g. Mark all as
+--    read) + refresh only feeds whose unread count decreased on another device
+-- 3. Use 100-entry batches + per-batch GC to stay safely under 512MB Kindle RAM
+-- 4. Maintain a newest-first sliding queue capped at max_sync_entries
 function Store.sync(state, api, cfg, on_progress)
     local ok, err = Store.flushPending(state, api, cfg)
     if not ok then
@@ -372,52 +377,203 @@ function Store.sync(state, api, cfg, on_progress)
     if sync_days == nil then sync_days = 14 end
     local published_after = (sync_days > 0) and (os.time() - sync_days * 86400) or 0
     local max_entries = tonumber(cfg.max_sync_entries) or 1000
-    local batch_size = 200
+    local batch_size = 100
 
     local by_id = {}
     local merged = {}
-    local valid_ids = {}
-    local offset = 0
 
-    while #merged < max_entries do
-        local fetch_limit = math.min(batch_size, max_entries - #merged)
-        local unread_res, uerr = api.fetchUnreadEntries(cfg, {
-            limit = fetch_limit,
-            offset = offset,
+    local function upsertEntry(norm)
+        if not norm or not norm.id then return end
+        local existing = by_id[norm.id]
+        if existing then
+            existing.status = norm.status
+            existing.starred = norm.starred or existing.starred
+        else
+            by_id[norm.id] = norm
+            table.insert(merged, norm)
+        end
+    end
+
+    local function pullPages(base_opts, cap)
+        local offset = 0
+        local pulled = 0
+        while pulled < cap do
+            local fetch_limit = math.min(batch_size, cap - pulled)
+            local req_opts = {
+                limit           = fetch_limit,
+                offset          = offset,
+                published_after = base_opts.published_after,
+                after_entry_id  = base_opts.after_entry_id,
+                feed_id         = base_opts.feed_id,
+            }
+            local res, uerr = api.fetchUnreadEntries(cfg, req_opts)
+            if not res then
+                if offset == 0 then
+                    return false, uerr
+                end
+                break
+            end
+
+            local batch = res.entries or {}
+            for _, raw in ipairs(batch) do
+                local norm = Store.normalizeEntry(raw)
+                raw.content = nil
+                upsertEntry(norm)
+            end
+            pulled = pulled + #batch
+            collectgarbage("step", 200)
+
+            if #batch < fetch_limit then
+                break
+            end
+            offset = offset + #batch
+            if on_progress then
+                pcall(on_progress, string.format(T("Syncing… (%d)"), #merged))
+            end
+        end
+        return true, nil
+    end
+
+    -- Decide between fast incremental sync and full initial sync
+    local existing_entries = state.entries or {}
+    local counters = nil
+    if (state.last_sync or 0) > 0 and #existing_entries > 0 and api.fetchFeedCounters then
+        local c_res = api.fetchFeedCounters(cfg)
+        if type(c_res) == "table" and type(c_res.unreads) == "table" then
+            counters = c_res.unreads
+        end
+    end
+
+    local did_incremental = false
+    if counters then
+        -- 1. Seed from existing local unread entries, immediately dropping any
+        --    feed whose server unread count is now 0 (e.g. "Mark all as read")
+        --    or outside the configured time window.
+        local cutoff_iso = (published_after > 0) and os.date("!%Y-%m-%dT%H:%M:%SZ", published_after) or nil
+        local max_local_id = 0
+        for _, e in ipairs(existing_entries) do
+            if (e.id or 0) > max_local_id then
+                max_local_id = e.id
+            end
+            local fid_key = tostring(e.feed_id or 0)
+            local srv_unread = tonumber(counters[fid_key]) or 0
+            local in_window = (not cutoff_iso) or ((e.published_at or "") >= cutoff_iso)
+            if e.status ~= "read" and srv_unread > 0 and in_window then
+                upsertEntry(e)
+            end
+        end
+
+        -- 2. Pull ONLY brand-new unread entries created after max_local_id
+        local ok_new, new_err = pullPages({
             published_after = published_after,
-        })
-        if not unread_res then
-            if offset == 0 then
-                return false, uerr
-            end
-            break
+            after_entry_id  = max_local_id,
+        }, max_entries)
+        if not ok_new then
+            return false, new_err
         end
 
-        local batch = unread_res.entries or {}
-        for _, raw in ipairs(batch) do
-            local norm = Store.normalizeEntry(raw)
-            if norm.id and not by_id[norm.id] then
-                by_id[norm.id] = norm
-                valid_ids[tostring(norm.id)] = true
-                table.insert(merged, norm)
+        -- 3. Detect feeds whose local unread count still exceeds server count
+        --    (e.g. read on iPhone Reeder) and reconcile ONLY those feeds.
+        local local_by_feed = {}
+        for _, e in ipairs(merged) do
+            if e.status ~= "read" then
+                local fid = tonumber(e.feed_id) or 0
+                local_by_feed[fid] = (local_by_feed[fid] or 0) + 1
+            end
+        end
+        local diverged_feeds = {}
+        for fid, lcnt in pairs(local_by_feed) do
+            local scnt = tonumber(counters[tostring(fid)]) or 0
+            if lcnt > scnt then
+                table.insert(diverged_feeds, { fid = fid, scnt = scnt })
             end
         end
 
-        if #batch < fetch_limit then
-            break
+        if #diverged_feeds <= 5 then
+            for _, df in ipairs(diverged_feeds) do
+                -- Remove stale local entries for this feed and pull its current unread set
+                local kept = {}
+                by_id = {}
+                for _, e in ipairs(merged) do
+                    if tonumber(e.feed_id) ~= df.fid then
+                        table.insert(kept, e)
+                        by_id[e.id] = e
+                    end
+                end
+                merged = kept
+                if df.scnt > 0 then
+                    pullPages({
+                        feed_id         = df.fid,
+                        published_after = published_after,
+                    }, math.min(df.scnt, max_entries))
+                end
+            end
+            did_incremental = true
+        else
+            -- Too many feeds diverged on another client; fall back to clean full pull
+            by_id = {}
+            merged = {}
         end
-        offset = offset + #batch
-        if on_progress then
-            pcall(on_progress, string.format(T("Syncing… (%d)"), #merged))
+    end
+
+    if not did_incremental then
+        local ok_full, full_err = pullPages({
+            published_after = published_after,
+        }, max_entries)
+        if not ok_full then
+            return false, full_err
         end
+    end
+
+    -- Enforce newest-first sliding queue cap on unread entries
+    table.sort(merged, function(a, b)
+        return (a.published_at or "") > (b.published_at or "")
+    end)
+    if #merged > max_entries then
+        local trimmed = {}
+        by_id = {}
+        for i = 1, max_entries do
+            trimmed[i] = merged[i]
+            by_id[merged[i].id] = merged[i]
+        end
+        merged = trimmed
+    end
+
+    local valid_ids = {}
+    for _, e in ipairs(merged) do
+        valid_ids[tostring(e.id)] = true
     end
 
     local starred_res, _ = api.fetchStarredEntries(cfg, 200)
     local feeds_res, _   = api.fetchFeeds(cfg)
 
+    -- Filter out globally hidden feeds from feed list & unread queue
+    local hidden_feeds = {}
+    if feeds_res and type(feeds_res) == "table" then
+        for _, f in ipairs(feeds_res) do
+            if f.hide_globally then
+                hidden_feeds[tonumber(f.id)] = true
+            end
+        end
+    end
+    if next(hidden_feeds) ~= nil then
+        local visible = {}
+        by_id = {}
+        valid_ids = {}
+        for _, e in ipairs(merged) do
+            if not hidden_feeds[tonumber(e.feed_id)] then
+                table.insert(visible, e)
+                by_id[e.id] = e
+                valid_ids[tostring(e.id)] = true
+            end
+        end
+        merged = visible
+    end
+
     if starred_res and starred_res.entries then
         for _, raw in ipairs(starred_res.entries) do
             local norm = Store.normalizeEntry(raw)
+            raw.content = nil
             if norm.id then
                 valid_ids[tostring(norm.id)] = true
                 if not by_id[norm.id] then
@@ -438,12 +594,14 @@ function Store.sync(state, api, cfg, on_progress)
     if feeds_res and type(feeds_res) == "table" then
         local feeds = {}
         for _, f in ipairs(feeds_res) do
-            table.insert(feeds, {
-                id = tonumber(f.id),
-                title = f.title or "Unknown",
-                category_id = (f.category and tonumber(f.category.id)) or 0,
-                category = (f.category and f.category.title and f.category.title ~= "") and f.category.title or "Uncategorized",
-            })
+            if not f.hide_globally then
+                table.insert(feeds, {
+                    id = tonumber(f.id),
+                    title = f.title or "Unknown",
+                    category_id = (f.category and tonumber(f.category.id)) or 0,
+                    category = (f.category and f.category.title and f.category.title ~= "") and f.category.title or "Uncategorized",
+                })
+            end
         end
         table.sort(feeds, function(a, b) return a.title < b.title end)
         state.feeds = feeds
@@ -462,6 +620,7 @@ function Store.sync(state, api, cfg, on_progress)
         end
         pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent)
     end
+    collectgarbage("collect")
 
     return true, nil
 end

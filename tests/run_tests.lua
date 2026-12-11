@@ -841,6 +841,59 @@ test("native reader: EndOfBook double-press advances article, ignores normal boo
     Config._clock = nil
 end)
 
+test("store: incremental sync uses after_entry_id, drops cleared feeds via counters, skips hide_globally", function()
+    local state = Store.load()
+    local cfg = Config.load()
+    cfg.sync_days = 0
+    cfg.max_sync_entries = 100
+    cfg.cache_images_on_sync = false
+
+    -- Seed local cache with 2 feeds: feed 10 (Product Hunt, 2 unread) and feed 20 (Tech, 1 unread)
+    state.last_sync = os.time() - 600
+    state.entries = {
+        { id = 501, feed_id = 10, feed_title = "Product Hunt", title = "PH 1", status = "unread", starred = false, published_at = "2026-12-10T10:00:00Z" },
+        { id = 502, feed_id = 10, feed_title = "Product Hunt", title = "PH 2", status = "unread", starred = false, published_at = "2026-12-10T11:00:00Z" },
+        { id = 503, feed_id = 20, feed_title = "Tech",         title = "T 1",  status = "unread", starred = false, published_at = "2026-12-10T12:00:00Z" },
+    }
+    state.pending_read = {}
+    state.pending_unread = {}
+    state.pending_star = {}
+    state.pending_skip = {}
+
+    local seen_after_id = nil
+    local mock_api = {
+        fetchFeedCounters = function()
+            -- Feed 10 was cleared ("Mark all as read" -> unreads = 0); Feed 20 has 2 unread (1 existing + 1 new)
+            return { unreads = { ["10"] = 0, ["20"] = 2, ["30"] = 1 } }, nil
+        end,
+        fetchUnreadEntries = function(_, opts)
+            seen_after_id = opts.after_entry_id
+            return {
+                entries = {
+                    { id = 504, feed_id = 20, title = "T 2 (new)", status = "unread", starred = false, published_at = "2026-12-11T09:00:00Z", content = "<p>new</p>", feed = { title = "Tech", category = { id = 1, title = "Dev" } } },
+                    { id = 505, feed_id = 30, title = "Hidden",    status = "unread", starred = false, published_at = "2026-12-11T09:05:00Z", content = "<p>hid</p>", feed = { title = "Noisy", category = { id = 1, title = "Dev" } } },
+                },
+            }, nil
+        end,
+        fetchStarredEntries = function() return { entries = {} }, nil end,
+        fetchFeeds = function()
+            return {
+                { id = 10, title = "Product Hunt", hide_globally = false, category = { id = 1, title = "AI" } },
+                { id = 20, title = "Tech",         hide_globally = false, category = { id = 1, title = "Dev" } },
+                { id = 30, title = "Noisy",        hide_globally = true,  category = { id = 1, title = "Dev" } },
+            }, nil
+        end,
+    }
+
+    local ok, err = Store.sync(state, mock_api, cfg)
+    assertTrue(ok, "incremental sync succeeds: " .. tostring(err))
+    assertEq(seen_after_id, 503, "incremental pull requested only after_entry_id=503")
+    assertEq(#state.entries, 2, "feed 10 (cleared) and feed 30 (hide_globally) dropped, keeping 504 and 503")
+    assertEq(state.entries[1].id, 504, "newest entry 504 is first in sliding queue")
+    assertEq(state.entries[2].id, 503, "existing entry 503 preserved without re-downloading")
+    assertEq(#state.feeds, 2, "hide_globally feed excluded from local feed list")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 
