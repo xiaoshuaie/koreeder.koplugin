@@ -55,7 +55,20 @@
 
 ---
 
-## 推荐配合 Miniflux 的最佳实践
+## 标准 Miniflux 兼容性与可选服务端增强
+
+**KO Reeder 完全兼容原生未修改的官方 Miniflux v2，开箱即用。** 所有核心能力（增量滑动队列同步、文件夹/订阅源浏览、离线缓存、已读/未读/星标双向同步、抓取全文、内建速览与 KOReader 原生阅读器、自定义字体、图片缓存、多选批量归档）均**无需**对 Miniflux 做任何魔改。
+
+针对进阶自托管用户，以下服务端增强均为**可选的渐进增强**，标准 Miniflux 环境下会自动优雅降级：
+
+| 增强能力 | 标准官方 Miniflux（默认） | 配合可选服务端增强 |
+| :--- | :--- | :--- |
+| **双语阅读与秒切**（`双语对照` / `仅看中文` / `仅看原文`） | 无影响，按普通单语文章正常渲染。 | 若服务端预翻译脚本（如本地 Ollama/LLM）生成了 `class="ko-en"` 与 `class="ko-zh"` 段落，插件自动启用墨水屏双语排版并支持阅读页三档秒切。 |
+| **归档 / 未读完跳过区分**（多选归档或未读满 100% 退出） | 附带的 `X-KOReeder-Action: skip` 请求头会被官方 Miniflux 安全忽略，文章正常标记为 `read`。 | 若 Miniflux 服务端识别 `X-KOReeder-Action: skip`，可额外打上 `koreeder:skipped` 标签，用于区分「真正读完感兴趣」与「扫标题归档跳过」。 |
+| **屏蔽噪音源**（`Hide entries globally`） | Miniflux v2 原生支持（请求带 `globally_visible=true`），在后台勾选「全局隐藏」的源自动不参与 Kindle 同步。 | — |
+| **图片代理防裂图**（`MEDIA_PROXY_MODE=all`） | 直接从原站拉图，正常可用。 | 由 Miniflux 统一代拉图片并绕过防盗链，墨水屏图片加载更稳。 |
+
+### 推荐配合 Miniflux 的最佳实践
 
 - **与 iPhone Reeder 双向同步**：在 Reeder 中选择 **Reader（Self-hosted, Google Reader API）**，服务器地址填 Miniflux 根路径（如 `https://miniflux.example.com`，不要加 `/greader.php`）。
 - **摘要源自动抓全文**：在 Miniflux 中为仅输出摘要的订阅源开启「抓取原始内容（`crawler = true`）」；偶发摘要文章也可在 KO Reeder 正文页点 **`☰ → 抓取全文`** 现场补全。

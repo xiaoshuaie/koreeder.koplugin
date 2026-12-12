@@ -55,7 +55,20 @@ All settings are saved locally on your device under `<koreader data dir>/koreede
 
 ---
 
-## Recommended Miniflux Setup
+## Miniflux Compatibility & Optional Server Enhancements
+
+**KO Reeder is 100% compatible with standard, unmodified Miniflux v2 out of the box.** All core features (incremental sync, folders/feeds, offline reading, read/unread/star 2-way sync, full-text fetch, built-in & native KOReader reader, custom fonts, image cache, multi-select archive) work without any server-side modifications.
+
+Optional server-side enhancements are detected and enabled gracefully when present:
+
+| Feature | On Standard Miniflux (Default) | With Optional Server Enhancement |
+| :--- | :--- | :--- |
+| **Bilingual Reading** (`Bilingual` / `Chinese Only` / `Original Only`) | Articles render normally as single-language HTML; the mode toggle is harmless. | Pre-translated entries using `class="ko-en"` / `class="ko-zh"` automatically get e-ink bilingual styling and instant 3-mode switching in the reader. |
+| **Archive / Early-Exit Skip** (multi-select archive or exiting an article before 100%) | Extra `X-KOReeder-Action: skip` header is safely ignored; entries are simply marked `read`. | A patched Miniflux server reading `X-KOReeder-Action: skip` can additionally tag skipped entries (e.g. `koreeder:skipped`) to distinguish true reads from skipped items. |
+| **Mute Noisy Feeds** (`Hide entries globally`) | Built-in Miniflux v2 feature (`globally_visible=true`); feeds marked *Hide entries globally* are automatically excluded from sync. | — |
+| **Image Proxy** (`MEDIA_PROXY_MODE=all`) | Works directly against origin image hosts. | Miniflux proxies images centrally, improving e-ink reliability against hotlink protection or blocked hosts. |
+
+### Recommended Miniflux Setup
 
 - **2-Way Sync with iOS Reeder**: In Reeder, add a **Reader (Self-hosted, Google Reader API)** account using your Miniflux root URL (e.g. `https://miniflux.example.com`, without `/greader.php`).
 - **Full-Text Feeds**: Enable *Fetch original content* (`crawler = true`) in Miniflux for summary-only feeds; for one-off articles, use **`☰ → Fetch Full Text`** inside KO Reeder.
