@@ -14,7 +14,7 @@ local Config = require("koreeder_config")
 
 local ImgCache = {}
 
-local TIMEOUT_SEC    = 3
+local TIMEOUT_SEC    = 2
 local MAX_BYTES      = 2 * 1024 * 1024 -- 2 MB hard cap per image
 local MIN_BYTES      = 200             -- skip 1x1 tracking pixels
 local MAX_REDIRECTS  = 2
@@ -258,7 +258,7 @@ function ImgCache.prepareHtml(html, cfg, opts)
     opts = opts or {}
     local allow_network = opts.allow_network == true
     local max_images = opts.max_images or 16
-    local max_seconds = opts.max_seconds or 4.5
+    local max_seconds = opts.max_seconds or 2.0
     local active_base_url = opts.active_base_url
     local started_at = Config.nowSec()
     local fetched = 0
