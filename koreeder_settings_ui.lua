@@ -182,20 +182,20 @@ function SettingsUI.showMenu(on_changed)
         SettingsUI.showMenu(on_changed)
     end
 
-    local SYNC_WINDOWS = { 7, 14, 30, 90, 0 }
+    local SYNC_WINDOWS = { 7, 10, 14, 30, 90, 0 }
     local function formatSyncWindow(days)
-        days = tonumber(days) or 14
+        days = tonumber(days) or 10
         if days <= 0 then return T("All") end
         return string.format(T("%d days"), days)
     end
     local function nextSyncWindow(cur)
-        cur = tonumber(cur) or 14
+        cur = tonumber(cur) or 10
         for i, v in ipairs(SYNC_WINDOWS) do
             if v == cur then
                 return SYNC_WINDOWS[(i % #SYNC_WINDOWS) + 1]
             end
         end
-        return 14
+        return 10
     end
 
     dialog = ButtonDialog:new{

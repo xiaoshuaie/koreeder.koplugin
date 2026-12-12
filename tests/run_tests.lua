@@ -415,7 +415,8 @@ test("store: time-window sync, index/body split, lazy read, and orphan pruning",
 
     local state = Store.load()
     local cfg = Config.load()
-    assertEq(cfg.sync_days, 14, "default sync_days is 14")
+    assertEq(cfg.sync_days, 10, "default sync_days is 10")
+    assertEq(cfg.max_sync_entries, 0, "default max_sync_entries is 0 (unlimited)")
     local ok, err = Store.sync(state, mock_api, cfg, function(stage)
         table.insert(progress_stages, stage)
     end)

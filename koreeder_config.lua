@@ -17,10 +17,10 @@ Config.DEFAULTS = {
     username          = "",
     password          = "",
     api_token         = "",
-    language             = "auto", -- "auto" | "zh" | "en"
-    sync_days            = 14,   -- 0 = All unread (up to max_sync_entries)
-    max_sync_entries     = 1000, -- safety cap for e-ink RAM/time
-    show_images          = true,
+    language                  = "auto", -- "auto" | "zh" | "en"
+    sync_days                 = 10,     -- 0 = All unread; >0 = all unread within last N days
+    max_sync_entries          = 0,      -- 0 = unlimited (governed purely by sync_days)
+    show_images               = true,
     cache_images_on_sync = true,
     image_cache_entries  = 10,
     image_cache_max_mb   = 40,

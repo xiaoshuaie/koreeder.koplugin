@@ -374,9 +374,12 @@ function Store.sync(state, api, cfg, on_progress)
     end
 
     local sync_days = tonumber(cfg.sync_days)
-    if sync_days == nil then sync_days = 14 end
+    if sync_days == nil then sync_days = 10 end
     local published_after = (sync_days > 0) and (os.time() - sync_days * 86400) or 0
-    local max_entries = tonumber(cfg.max_sync_entries) or 1000
+    -- 0 = unlimited (sync every unread entry within sync_days)
+    local max_entries = tonumber(cfg.max_sync_entries)
+    if max_entries == nil then max_entries = 0 end
+    local unlimited = (max_entries <= 0)
     local batch_size = 100
 
     local by_id = {}
@@ -397,8 +400,9 @@ function Store.sync(state, api, cfg, on_progress)
     local function pullPages(base_opts, cap)
         local offset = 0
         local pulled = 0
-        while pulled < cap do
-            local fetch_limit = math.min(batch_size, cap - pulled)
+        local has_cap = (cap ~= nil and cap > 0)
+        while (not has_cap) or (pulled < cap) do
+            local fetch_limit = has_cap and math.min(batch_size, cap - pulled) or batch_size
             local req_opts = {
                 limit           = fetch_limit,
                 offset          = offset,
@@ -502,10 +506,11 @@ function Store.sync(state, api, cfg, on_progress)
                 end
                 merged = kept
                 if df.scnt > 0 then
+                    local feed_cap = unlimited and 0 or math.min(df.scnt, max_entries)
                     pullPages({
                         feed_id         = df.fid,
                         published_after = published_after,
-                    }, math.min(df.scnt, max_entries))
+                    }, feed_cap)
                 end
             end
             did_incremental = true
@@ -525,11 +530,11 @@ function Store.sync(state, api, cfg, on_progress)
         end
     end
 
-    -- Enforce newest-first sliding queue cap on unread entries
+    -- Sort newest-first; only trim if an explicit positive max_sync_entries cap is set
     table.sort(merged, function(a, b)
         return (a.published_at or "") > (b.published_at or "")
     end)
-    if #merged > max_entries then
+    if (not unlimited) and #merged > max_entries then
         local trimmed = {}
         by_id = {}
         for i = 1, max_entries do
