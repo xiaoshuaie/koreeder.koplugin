@@ -620,6 +620,7 @@ function Store.sync(state, api, cfg, on_progress, opts)
     Store.save(state)
 
     pcall(pruneOrphanBodies, valid_ids)
+    Store._bodies_stats_cache = nil
     local cache_mb_cap = full_offline and math.max(tonumber(cfg.image_cache_max_mb) or 100, 300) or cfg.image_cache_max_mb
     pcall(ImgCache.prune, 7, cache_mb_cap)
     if cfg.show_images and (cfg.cache_images_on_sync or full_offline) then
@@ -637,7 +638,10 @@ function Store.sync(state, api, cfg, on_progress, opts)
     return true, nil
 end
 
-function Store.getBodiesStats()
+function Store.getBodiesStats(force)
+    if (not force) and Store._bodies_stats_cache then
+        return Store._bodies_stats_cache.count, Store._bodies_stats_cache.bytes
+    end
     local dir = getBodiesDir()
     local count = 0
     local bytes = 0
@@ -657,6 +661,7 @@ function Store.getBodiesStats()
     if idx_attr and idx_attr.size then
         bytes = bytes + idx_attr.size
     end
+    Store._bodies_stats_cache = { count = count, bytes = bytes }
     return count, bytes
 end
 

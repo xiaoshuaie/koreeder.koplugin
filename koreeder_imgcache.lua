@@ -236,6 +236,7 @@ function ImgCache.ensureCached(raw_url, cfg, active_base_url, allow_network)
     f:write(data)
     f:close()
     os.rename(tmp_path, full_path)
+    ImgCache._stats_cache = nil
 
     return filename
 end
@@ -378,9 +379,13 @@ function ImgCache.prune(max_age_days, max_total_mb)
             total_bytes = total_bytes - f.size
         end
     end
+    ImgCache._stats_cache = nil
 end
 
-function ImgCache.getStats()
+function ImgCache.getStats(force)
+    if (not force) and ImgCache._stats_cache then
+        return ImgCache._stats_cache.count, ImgCache._stats_cache.bytes
+    end
     local dir = ImgCache.getCacheDir()
     local count = 0
     local bytes = 0
@@ -393,6 +398,7 @@ function ImgCache.getStats()
             end
         end
     end
+    ImgCache._stats_cache = { count = count, bytes = bytes }
     return count, bytes
 end
 
@@ -406,6 +412,7 @@ function ImgCache.clearAll()
             end
         end
     end
+    ImgCache._stats_cache = nil
     return removed
 end
 
