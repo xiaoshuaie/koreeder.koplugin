@@ -970,6 +970,14 @@ test("bilingual: CSS modes (both/zh/en/digest), Page-1 digest lead, and safe rel
 
     -- Smart auto-showing mode tab bar below TitleBar
     assertEq(ArticleReader.hasBilingual("<p>这是一篇纯中文短文，没有英文对照。</p>"), false, "plain ZH is not bilingual")
+    -- Chinese article with broken escaped < img ...> + short English product name must NOT falsely trigger bilingual!
+    local qbitai_zh = '<aside><h2>提炼导读 · 深度萃取导读</h2><p>结论</p></aside><hr/>'
+        .. '<p>&lt; img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400"&gt;</p>'
+        .. '<p>相关阅读</p><p>SenseNova Realita</p><p>金磊 发自 凹非寺</p>'
+        .. '<p>这是第一段中文正文。</p><p>这是第二段中文正文。</p><p>这是第三段中文正文。</p>'
+    assertEq(ArticleReader.hasBilingual(qbitai_zh), false, "Chinese article with escaped <img> & English brand name is NOT bilingual")
+    local cleaned_zh = ArticleReader.applyDisplayMode(qbitai_zh, "both", { include_digest_lead = false })
+    assertTrue(cleaned_zh:find("wx_img", 1, true) == nil, "strips broken escaped < img ...> junk from body")
     assertEq(ArticleReader.hasBilingual(sample), true, "interleaved EN/ZH detected as bilingual")
 
     local plain_entry = { id = 9901, title = "纯中文", content = "<p>这是一篇纯中文短文。</p>", status = "read" }

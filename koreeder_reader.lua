@@ -224,18 +224,33 @@ function ArticleReader.nextBilingualMode(mode)
     return nextBilingualMode(mode)
 end
 
+local function cleanBrokenHtmlJunk(html)
+    if not html or html == "" then return "" end
+    -- Strip broken escaped HTML tags like qbitai's "< img id="wx_img" src="..." >"
+    local out = html:gsub("<p[^>]*>%s*&lt;%s*[Ii][Mm][Gg]%s+.-&gt;%s*</p>", "")
+    out = out:gsub("&lt;%s*[Ii][Mm][Gg]%s+[^&]-&gt;", "")
+    return out
+end
+
 local function countLangChars(s)
-    local plain = (s or ""):gsub("<[^>]+>", "")
+    local plain = (s or "")
+        :gsub("<[^>]+>", " ")
+        :gsub("&lt;.-&gt;", " ")
+        :gsub("https?://%S+", " ")
     local latin = 0
     for _ in plain:gmatch("[A-Za-z]") do latin = latin + 1 end
     local cjk = 0
     for _ in plain:gmatch("[\228-\233][\128-\191][\128-\191]") do cjk = cjk + 1 end
-    return cjk, latin
+    local words = 0
+    for _ in plain:gmatch("[A-Za-z]+") do words = words + 1 end
+    return cjk, latin, words
 end
 
 local function isMostlyEnglish(s)
-    local cjk, latin = countLangChars(s)
-    return latin >= 12 and (cjk * 4) < latin
+    local cjk, latin, words = countLangChars(s)
+    -- Require >= 4 English words so short product names like "SenseNova Realita"
+    -- in Chinese articles never falsely trigger bilingual mode.
+    return latin >= 18 and words >= 4 and (cjk * 4) < latin
 end
 
 local function isMostlyChinese(s)
@@ -288,15 +303,24 @@ end
 function ArticleReader.hasBilingual(html)
     if not html or html == "" then return false end
     local _, body = ArticleReader.extractDigest(html)
+    body = cleanBrokenHtmlJunk(body)
+    local total_p = 0
+    for _ in body:gmatch("<p[^>]*>") do total_p = total_p + 1 end
+    local pair_count = 0
     for _, tag in ipairs({ "p", "h2", "h3", "h4", "blockquote" }) do
         local pat = "<" .. tag .. "[^>]*>(.-)</" .. tag .. ">%s*<" .. tag .. "[^>]*>(.-)</" .. tag .. ">"
         for in1, in2 in body:gmatch(pat) do
             if isMostlyEnglish(in1) and isMostlyChinese(in2) then
-                return true
+                pair_count = pair_count + 1
             end
         end
     end
-    return false
+    -- Require >= 3 EN/ZH pairs on normal-length articles (prevents false positives
+    -- when a Chinese article has 1 stray English quote); allow >= 1 on very short notes.
+    if total_p <= 4 then
+        return pair_count >= 1
+    end
+    return pair_count >= 3
 end
 
 function ArticleReader.applyDisplayMode(html, mode, opts)
@@ -304,6 +328,7 @@ function ArticleReader.applyDisplayMode(html, mode, opts)
     mode = mode or "both"
     local include_digest_lead = opts and opts.include_digest_lead == true
     local digest, body = ArticleReader.extractDigest(html)
+    body = cleanBrokenHtmlJunk(body)
 
     if mode == "digest" then
         if digest then
