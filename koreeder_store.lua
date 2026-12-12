@@ -391,8 +391,12 @@ function Store.sync(state, api, cfg, on_progress, opts)
         if not norm or not norm.id then return end
         local existing = by_id[norm.id]
         if existing then
+            existing.title = norm.title or existing.title
+            existing.excerpt = norm.excerpt or existing.excerpt
             existing.status = norm.status
             existing.starred = norm.starred or existing.starred
+            existing.published_at = norm.published_at or existing.published_at
+            existing.reading_time = norm.reading_time or existing.reading_time
         else
             by_id[norm.id] = norm
             table.insert(merged, norm)
@@ -410,6 +414,7 @@ function Store.sync(state, api, cfg, on_progress, opts)
                 offset          = offset,
                 published_after = base_opts.published_after,
                 after_entry_id  = base_opts.after_entry_id,
+                changed_after   = base_opts.changed_after,
                 feed_id         = base_opts.feed_id,
             }
             local res, uerr = api.fetchUnreadEntries(cfg, req_opts)
@@ -477,6 +482,14 @@ function Store.sync(state, api, cfg, on_progress, opts)
         if not ok_new then
             return false, new_err
         end
+
+        -- 2b. Pull existing unread entries modified on server since last_sync
+        --     (e.g. newly added bilingual translation or <aside> executive digest)
+        local changed_since = math.max(1, (state.last_sync or 0) - 120)
+        pullPages({
+            published_after = published_after,
+            changed_after   = changed_since,
+        }, max_entries)
 
         -- 3. Detect feeds whose local unread count still exceeds server count
         --    (e.g. read on iPhone Reeder) and reconcile ONLY those feeds.

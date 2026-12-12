@@ -303,6 +303,9 @@ function API.fetchUnreadEntries(cfg, opts)
     if opts.after_entry_id and tonumber(opts.after_entry_id) and tonumber(opts.after_entry_id) > 0 then
         path = path .. string.format("&after_entry_id=%d", math.floor(tonumber(opts.after_entry_id)))
     end
+    if opts.changed_after and tonumber(opts.changed_after) and tonumber(opts.changed_after) > 0 then
+        path = path .. string.format("&changed_after=%d", math.floor(tonumber(opts.changed_after)))
+    end
     return request(cfg, "GET", path)
 end
 

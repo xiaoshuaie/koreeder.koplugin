@@ -862,12 +862,22 @@ test("store: incremental sync uses after_entry_id, drops cleared feeds via count
     state.pending_skip = {}
 
     local seen_after_id = nil
+    local seen_changed_after = nil
     local mock_api = {
         fetchFeedCounters = function()
             -- Feed 10 was cleared ("Mark all as read" -> unreads = 0); Feed 20 has 2 unread (1 existing + 1 new)
             return { unreads = { ["10"] = 0, ["20"] = 2, ["30"] = 1 } }, nil
         end,
         fetchUnreadEntries = function(_, opts)
+            if opts.changed_after then
+                seen_changed_after = opts.changed_after
+                -- Server updated existing entry #503 with bilingual title & digest
+                return {
+                    entries = {
+                        { id = 503, feed_id = 20, title = "中文标题 | T 1", status = "unread", starred = false, published_at = "2026-12-10T12:00:00Z", content = "<aside><h2>提炼导读</h2></aside><hr/><p>updated</p>", feed = { title = "Tech", category = { id = 1, title = "Dev" } } },
+                    },
+                }, nil
+            end
             seen_after_id = opts.after_entry_id
             return {
                 entries = {
@@ -889,9 +899,12 @@ test("store: incremental sync uses after_entry_id, drops cleared feeds via count
     local ok, err = Store.sync(state, mock_api, cfg)
     assertTrue(ok, "incremental sync succeeds: " .. tostring(err))
     assertEq(seen_after_id, 503, "incremental pull requested only after_entry_id=503")
+    assertTrue(seen_changed_after ~= nil and seen_changed_after > 0, "incremental pull also queried changed_after")
     assertEq(#state.entries, 2, "feed 10 (cleared) and feed 30 (hide_globally) dropped, keeping 504 and 503")
     assertEq(state.entries[1].id, 504, "newest entry 504 is first in sliding queue")
-    assertEq(state.entries[2].id, 503, "existing entry 503 preserved without re-downloading")
+    assertEq(state.entries[2].id, 503, "existing entry 503 preserved")
+    assertEq(state.entries[2].title, "中文标题 | T 1", "existing entry 503 title updated in place via changed_after")
+    assertTrue(Store.getEntryContent(state.entries[2]):find("提炼导读", 1, true) ~= nil, "existing entry 503 body updated with digest")
     assertEq(#state.feeds, 2, "hide_globally feed excluded from local feed list")
 
     -- full_offline = true bypasses incremental after_entry_id and forces full re-pull
