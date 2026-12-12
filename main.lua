@@ -34,6 +34,30 @@ function KOReeder:init()
             return orig_end_of_book(status_self, ...)
         end
     end
+
+    -- Register offline QR plain-text share on Native Reader highlight dialog
+    if self.ui and self.ui.highlight and self.ui.highlight.addToHighlightDialog then
+        self.ui.highlight:addToHighlightDialog("99_koreeder_qr_share", function(this)
+            local T = require("koreeder_i18n").t
+            return {
+                text = T("QR Share"),
+                enabled = this.selected_text ~= nil and (this.selected_text.text or "") ~= "",
+                callback = function()
+                    local QRMessage = require("ui/widget/qrmessage")
+                    local Screen = require("device").screen
+                    local txt = (this.selected_text and this.selected_text.text) or ""
+                    txt = txt:gsub("https?://%S+", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    this:onClose()
+                    if txt ~= "" then
+                        UIManager:show(QRMessage:new{
+                            text = txt,
+                            width = math.floor(Screen:getWidth() * 0.78),
+                        })
+                    end
+                end,
+            }
+        end)
+    end
 end
 
 function KOReeder:onDispatcherRegisterActions()

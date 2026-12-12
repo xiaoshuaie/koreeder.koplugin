@@ -311,30 +311,45 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on
         end
     end
 
-    for _, e in ipairs(entries or {}) do
-        if max_entries > 0 and seen_entries >= max_entries then break end
-        if (Config.nowSec() - started_at) >= max_seconds then break end
-        if e.status ~= "read" then
-            local content = (get_body_fn and get_body_fn(e)) or e.content
-            if content and content:find("<img", 1, true) then
+    local function prefetchOne(e, count_toward_cap)
+        local content = (get_body_fn and get_body_fn(e)) or e.content
+        if content and content:find("<img", 1, true) then
+            if count_toward_cap then
                 seen_entries = seen_entries + 1
-                if on_progress and ((not full_offline) or seen_entries == 1 or seen_entries % 5 == 0) then
-                    pcall(on_progress, seen_entries, total_target)
-                end
-                local per_entry = 0
-                for tag in content:gmatch("<img%s+[^>]+>") do
-                    if per_entry >= max_per_entry then break end
-                    if (Config.nowSec() - started_at) >= max_seconds then break end
-                    local src = extractImgSrc(tag)
-                    if src and not src:match("^data:") then
-                        local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
-                        if fn then
-                            per_entry = per_entry + 1
-                            cached_count = cached_count + 1
-                        end
+            end
+            if on_progress and ((not full_offline) or seen_entries == 1 or seen_entries % 5 == 0) then
+                pcall(on_progress, seen_entries, total_target)
+            end
+            local per_entry = 0
+            for tag in content:gmatch("<img%s+[^>]+>") do
+                if (not e.starred) and per_entry >= max_per_entry then break end
+                if (not e.starred) and (Config.nowSec() - started_at) >= max_seconds then break end
+                local src = extractImgSrc(tag)
+                if src and not src:match("^data:") then
+                    local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
+                    if fn then
+                        per_entry = per_entry + 1
+                        cached_count = cached_count + 1
                     end
                 end
             end
+        end
+    end
+
+    -- Pass 1: ALL starred entries first — completely exempt from the 40-article cap
+    -- (and cached even if already marked read) so Starred folder is always offline-ready.
+    for _, e in ipairs(entries or {}) do
+        if e.starred then
+            prefetchOne(e, false)
+        end
+    end
+
+    -- Pass 2: Normal unstarred unread entries, bounded by max_entries & time budget.
+    for _, e in ipairs(entries or {}) do
+        if max_entries > 0 and seen_entries >= max_entries then break end
+        if (Config.nowSec() - started_at) >= max_seconds then break end
+        if (not e.starred) and e.status ~= "read" then
+            prefetchOne(e, true)
         end
     end
     return cached_count

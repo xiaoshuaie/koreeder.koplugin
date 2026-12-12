@@ -1114,6 +1114,16 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     -- onExit / onShowHomescreen must close any buried KO Reeder stack without blocking exit
     local Config = require("koreeder_config")
     local KOReeder = require("main")
+    local ArticleReader = require("koreeder_reader")
+    -- Plain-text share strips HTML tags and raw URLs cleanly
+    local share_txt = ArticleReader.extractPlainShareText({
+        id = 9999,
+        title = "中文标题 | English Title",
+        content = "<aside><h2>提炼导读</h2><p>核心结论见 https://example.com/secret 。</p></aside><p>正文</p>",
+    }, 420)
+    assertTrue(share_txt:find("中文标题", 1, true) ~= nil, "share text keeps Chinese title")
+    assertTrue(share_txt:find("https://example.com", 1, true) == nil, "share text strips all URLs")
+    assertTrue(share_txt:find("<aside>", 1, true) == nil, "share text strips all HTML tags")
     Config._open_stack = { { _dummy = 1 }, { _dummy = 2 } }
     Config._resume_view = { mode = "unread" }
     local p = KOReeder:new{ ui = { menu = { registerToMainMenu = function() end } } }

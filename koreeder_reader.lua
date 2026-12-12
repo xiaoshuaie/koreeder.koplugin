@@ -1036,6 +1036,59 @@ function ArticleReader:fetchFullText()
     end)
 end
 
+function ArticleReader.extractPlainShareText(entry, max_bytes)
+    if not entry then return "" end
+    local raw = Store.getEntryContent(entry) or ""
+    local digest, body = ArticleReader.extractDigest(raw)
+    local src = digest or ArticleReader.applyDisplayMode(body, "zh", { include_digest_lead = false })
+    -- Strip HTML tags and any raw URLs so shared text contains pure prose only
+    local txt = src
+        :gsub("<br%s*/?>", "\n")
+        :gsub("</p>", "\n")
+        :gsub("</li>", "\n")
+        :gsub("</h[1-6]>", "\n")
+        :gsub("<[^>]+>", "")
+        :gsub("https?://%S+", "")
+        :gsub("&nbsp;", " ")
+        :gsub("&amp;", "&")
+        :gsub("&lt;", "<")
+        :gsub("&gt;", ">")
+        :gsub("&quot;", '"')
+        :gsub("&#39;", "'")
+        :gsub("\n%s*\n+", "\n")
+        :gsub("^%s+", "")
+        :gsub("%s+$", "")
+    local title = (entry.title or ""):gsub("%s*|%s*.*$", "")
+    local full = (title ~= "" and (title .. "\n\n" .. txt)) or txt
+    if max_bytes and #full > max_bytes then
+        -- Safe UTF-8 truncation so QR payload stays crisp and scannable offline
+        local cut = max_bytes
+        while cut > 1 and full:byte(cut) >= 0x80 and full:byte(cut) < 0xC0 do
+            cut = cut - 1
+        end
+        full = full:sub(1, cut - 1) .. "…"
+    end
+    return full
+end
+
+function ArticleReader:sharePlainText()
+    local entry = self:_currentEntry()
+    if not entry then return end
+    local w = Screen:getWidth()
+    if Device.hasClipboard and Device:hasClipboard() and Device.input and Device.input.setClipboardText then
+        local text = ArticleReader.extractPlainShareText(entry)
+        Device.input.setClipboardText(text)
+        UIManager:show(Notification:new{ text = T("Copied plain text") })
+        return
+    end
+    -- Offline QR code on Kindle (safe <= 420 bytes for fast phone scanning)
+    local text = ArticleReader.extractPlainShareText(entry, 420)
+    UIManager:show(QRMessage:new{
+        text = text,
+        width = math.floor(w * 0.78),
+    })
+end
+
 function ArticleReader:showArticleMenu()
     local entry = self:_currentEntry()
     if not entry then return end
@@ -1098,6 +1151,15 @@ function ArticleReader:showArticleMenu()
                             text = entry.url,
                             width = math.floor(w * 0.75),
                         })
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Share Plain Text"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:sharePlainText()
                     end,
                 },
             },
