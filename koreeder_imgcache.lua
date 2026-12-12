@@ -14,7 +14,7 @@ local Config = require("koreeder_config")
 
 local ImgCache = {}
 
-local TIMEOUT_SEC    = 4
+local TIMEOUT_SEC    = 3
 local MAX_BYTES      = 2 * 1024 * 1024 -- 2 MB hard cap per image
 local MIN_BYTES      = 200             -- skip 1x1 tracking pixels
 local MAX_REDIRECTS  = 2
@@ -257,7 +257,9 @@ function ImgCache.prepareHtml(html, cfg, opts)
     opts = opts or {}
     local allow_network = opts.allow_network == true
     local max_images = opts.max_images or 16
+    local max_seconds = opts.max_seconds or 4.5
     local active_base_url = opts.active_base_url
+    local started_at = Config.nowSec()
     local fetched = 0
 
     local rewritten = html:gsub("<img%s+[^>]+>", function(tag)
@@ -272,7 +274,8 @@ function ImgCache.prepareHtml(html, cfg, opts)
             end
             return ""
         end
-        local can_net = allow_network and (fetched < max_images)
+        local in_budget = (Config.nowSec() - started_at) < max_seconds
+        local can_net = allow_network and in_budget and (fetched < max_images)
         local filename = ImgCache.ensureCached(src, cfg, active_base_url, can_net)
         if filename then
             if can_net then fetched = fetched + 1 end
