@@ -78,7 +78,9 @@ end
 local function buildHtml(entry, cfg)
     local raw_body = Store.getEntryContent(entry)
     local has_digest = ArticleReader.hasDigest(raw_body)
-    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode)
+    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode, {
+        include_digest_lead = false,
+    })
     if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
@@ -297,9 +299,10 @@ function ArticleReader.hasBilingual(html)
     return false
 end
 
-function ArticleReader.applyDisplayMode(html, mode)
+function ArticleReader.applyDisplayMode(html, mode, opts)
     if not html or html == "" then return "" end
     mode = mode or "both"
+    local include_digest_lead = opts and opts.include_digest_lead == true
     local digest, body = ArticleReader.extractDigest(html)
 
     if mode == "digest" then
@@ -328,9 +331,10 @@ function ArticleReader.applyDisplayMode(html, mode)
         end)
     end
 
-    -- If the article has an executive digest, place it cleanly on Page 1
-    -- followed by a page break so flipping 1 page flows right into full text!
-    if digest then
+    -- Native Reader (no top tab bar): place executive digest on Page 1 followed
+    -- by a page break so flipping 1 page flows right into full text.
+    -- Built-in Reader (has dedicated top 导读 tab): start directly at paragraph 1!
+    if digest and include_digest_lead then
         return '<div class="ko-digest-lead">' .. digest .. '</div><div class="ko-article-body">' .. body .. "</div>"
     end
     return body
@@ -1219,7 +1223,9 @@ function ArticleReader.exportEntryToHtml(entry, cfg)
 
     local raw_body = Store.getEntryContent(entry)
     local has_digest = ArticleReader.hasDigest(raw_body)
-    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode)
+    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode, {
+        include_digest_lead = true,
+    })
     if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
