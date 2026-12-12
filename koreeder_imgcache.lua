@@ -85,6 +85,28 @@ local function resolveUrl(raw_url, cfg, active_base_url)
         if base == "" then return nil end
         return base .. url
     end
+    -- Rewrite Miniflux media-proxy URLs pointing to localhost/127.0.0.1 (when
+    -- BASE_URL is unset) or the inactive primary/fallback host to active_base_url.
+    local proxy_path = url:match("^https?://localhost:?%d*(/proxy/.+)$")
+        or url:match("^https?://127%.0%.0%.1:?%d*(/proxy/.+)$")
+    if not proxy_path and cfg then
+        for _, b in ipairs({ cfg.server_url, cfg.fallback_url }) do
+            local clean = trimSlash(b)
+            if clean ~= "" and url:sub(1, #clean) == clean then
+                local rest = url:sub(#clean + 1)
+                if rest:match("^/proxy/.+") then
+                    proxy_path = rest
+                    break
+                end
+            end
+        end
+    end
+    if proxy_path then
+        local base = trimSlash(active_base_url or (cfg and cfg.server_url) or "")
+        if base ~= "" then
+            return base .. proxy_path
+        end
+    end
     if url:match("^https?://") then
         return url
     end
