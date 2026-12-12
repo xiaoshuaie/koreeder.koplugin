@@ -978,6 +978,22 @@ test("bilingual: CSS modes (both/zh/en/digest), Page-1 digest lead, and safe rel
     assertEq(ArticleReader.hasBilingual(qbitai_zh), false, "Chinese article with escaped <img> & English brand name is NOT bilingual")
     local cleaned_zh = ArticleReader.applyDisplayMode(qbitai_zh, "both", { include_digest_lead = false })
     assertTrue(cleaned_zh:find("wx_img", 1, true) == nil, "strips broken escaped < img ...> junk from body")
+    -- General code-block-safe escaped HTML cleaner: strips raw <p>&lt;div ...&gt;</p>
+    -- outside code blocks, while preserving XSS payloads inside <code>/<pre>.
+    local sec_html = '<p>&lt;div class="promo-banner"&gt;</p>'
+        .. '<p>XSS payload example:</p>'
+        .. '<pre><code>&lt;img src=x onerror=alert(1)&gt;</code></pre>'
+    local sec_clean = ArticleReader.applyDisplayMode(sec_html, "both", { include_digest_lead = false })
+    assertTrue(sec_clean:find("promo-banner", 1, true) == nil, "strips escaped raw HTML tag paragraph outside code block")
+    assertTrue(sec_clean:find("onerror=alert(1)", 1, true) ~= nil, "preserves escaped HTML XSS payload inside <pre><code>")
+
+    -- Explicit server tag contract (koreeder:bilingual / koreeder:digest)
+    local exp_digest_only = { id = 9904, tags = { "koreeder:digest" } }
+    local exp_bilingual   = { id = 9905, tags = { "koreeder:bilingual", "koreeder:digest" } }
+    assertEq(ArticleReader.entryHasBilingual(exp_digest_only, sample), false, "explicit digest-only tag prevents bilingual false positive")
+    assertEq(ArticleReader.entryHasDigest(exp_digest_only, "<p>plain</p>"), true, "explicit koreeder:digest tag recognized")
+    assertEq(ArticleReader.entryHasBilingual(exp_bilingual, "<p>plain</p>"), true, "explicit koreeder:bilingual tag recognized")
+
     assertEq(ArticleReader.hasBilingual(sample), true, "interleaved EN/ZH detected as bilingual")
 
     local plain_entry = { id = 9901, title = "纯中文", content = "<p>这是一篇纯中文短文。</p>", status = "read" }

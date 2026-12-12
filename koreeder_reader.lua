@@ -226,10 +226,23 @@ end
 
 local function cleanBrokenHtmlJunk(html)
     if not html or html == "" then return "" end
-    -- Strip broken escaped HTML tags with stray space after '<' (like qbitai's "< img id="wx_img" ...>"),
-    -- while preserving valid security XSS code examples like "<img src=x onerror=...>".
-    local out = html:gsub("<p[^>]*>%s*&lt;%s+[Ii][Mm][Gg]%s+.-&gt;%s*</p>", "")
-    out = out:gsub("&lt;%s+[Ii][Mm][Gg]%s+[^&]-&gt;", "")
+    if not html:find("&lt;", 1, true) then return html end
+    -- Protect <pre>...</pre> and <code>...</code> blocks so security XSS / HTML
+    -- code examples are never modified, then strip escaped raw HTML tag paragraphs.
+    local saved = {}
+    local function stash(blk)
+        table.insert(saved, blk)
+        return "\0KO_CODE_" .. tostring(#saved) .. "\0"
+    end
+    local out = html:gsub("<[Pp][Rr][Ee][^>]*>.-</[Pp][Rr][Ee]>", stash)
+    out = out:gsub("<[Cc][Oo][Dd][Ee][^>]*>.-</[Cc][Oo][Dd][Ee]>", stash)
+    -- Strip any paragraph consisting solely of escaped raw HTML tag(s) like
+    -- "<p>&lt; img id=... &gt;</p>" or "<p>&lt;div class=...&gt;</p>"
+    out = out:gsub("<p[^>]*>%s*&lt;%s*/?[A-Za-z][A-Za-z0-9_%-]*%s+[^<]-&gt;%s*</p>", "")
+    -- Restore protected code blocks
+    out = out:gsub("%zKO_CODE_(%d+)%z", function(idx)
+        return saved[tonumber(idx)] or ""
+    end)
     return out
 end
 
@@ -322,6 +335,33 @@ function ArticleReader.hasBilingual(html)
         return pair_count >= 1
     end
     return pair_count >= 3
+end
+
+local function entryHasTag(entry, tag)
+    if not entry or type(entry.tags) ~= "table" then return false end
+    for _, t in ipairs(entry.tags) do
+        if t == tag then return true end
+    end
+    return false
+end
+
+function ArticleReader.entryHasDigest(entry, raw_body)
+    if entryHasTag(entry, "koreeder:digest") then
+        return true
+    end
+    return ArticleReader.hasDigest(raw_body)
+end
+
+function ArticleReader.entryHasBilingual(entry, raw_body)
+    if entryHasTag(entry, "koreeder:bilingual") then
+        return true
+    end
+    -- If server explicitly tagged digest-only (processed by bilingual pipeline without
+    -- emitting koreeder:bilingual), trust the explicit metadata to avoid false positives.
+    if entryHasTag(entry, "koreeder:digest") then
+        return false
+    end
+    return ArticleReader.hasBilingual(raw_body)
 end
 
 function ArticleReader.applyDisplayMode(html, mode, opts)
@@ -650,8 +690,8 @@ function ArticleReader:_buildLayout(restore_ratio)
     -- Smart auto-showing mode tab bar right below TitleBar:
     -- only shown when the article actually has bilingual content or a digest.
     local raw_body = Store.getEntryContent(entry)
-    local has_bilingual = ArticleReader.hasBilingual(raw_body)
-    local has_digest = ArticleReader.hasDigest(raw_body)
+    local has_bilingual = ArticleReader.entryHasBilingual(entry, raw_body)
+    local has_digest = ArticleReader.entryHasDigest(entry, raw_body)
     local mode_tabs = nil
     if has_bilingual and has_digest then
         mode_tabs = {
