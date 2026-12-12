@@ -287,28 +287,38 @@ function ImgCache.prepareHtml(html, cfg, opts)
     return rewritten
 end
 
--- Prefetch images for the newest unread entries during sync, bounded by a
--- wall-clock time budget so slow upstream hosts never stall the Sync button.
-function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on_progress)
+-- Prefetch images for unread entries during sync, bounded by a wall-clock
+-- time budget (or full offline mode when opts.full_offline is true).
+function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on_progress, opts)
     if not cfg or not cfg.show_images or not cfg.cache_images_on_sync then
         return 0
     end
-    local max_entries = tonumber(cfg.image_cache_entries) or 40
-    local max_per_entry = 6
-    local max_seconds = tonumber(cfg.image_cache_budget_sec) or 18
+    opts = opts or {}
+    local full_offline = opts.full_offline == true
+    local max_entries = full_offline and 0 or (tonumber(opts.max_entries) or tonumber(cfg.image_cache_entries) or 40)
+    local max_per_entry = tonumber(opts.max_per_entry) or (full_offline and 8 or 6)
+    local max_seconds = tonumber(opts.max_seconds) or (full_offline and 300 or (tonumber(cfg.image_cache_budget_sec) or 18))
     local started_at = Config.nowSec()
     local seen_entries = 0
     local cached_count = 0
 
+    local total_target = max_entries
+    if total_target <= 0 then
+        total_target = 0
+        for _, e in ipairs(entries or {}) do
+            if e.status ~= "read" then total_target = total_target + 1 end
+        end
+    end
+
     for _, e in ipairs(entries or {}) do
-        if seen_entries >= max_entries then break end
+        if max_entries > 0 and seen_entries >= max_entries then break end
         if (Config.nowSec() - started_at) >= max_seconds then break end
         if e.status ~= "read" then
             local content = (get_body_fn and get_body_fn(e)) or e.content
             if content and content:find("<img", 1, true) then
                 seen_entries = seen_entries + 1
-                if on_progress then
-                    pcall(on_progress, seen_entries, max_entries)
+                if on_progress and ((not full_offline) or seen_entries == 1 or seen_entries % 5 == 0) then
+                    pcall(on_progress, seen_entries, total_target)
                 end
                 local per_entry = 0
                 for tag in content:gmatch("<img%s+[^>]+>") do

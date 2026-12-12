@@ -449,6 +449,7 @@ function FeedList:_refreshView()
                 width = btn_w,
                 bordersize = 0,
                 callback = function() self:syncNow() end,
+                hold_callback = function() self:showSyncModeMenu() end,
             },
             Button:new{
                 icon = "chevron.right",
@@ -948,12 +949,46 @@ function FeedList:markAllRead()
     })
 end
 
-function FeedList:syncNow()
+function FeedList:showSyncModeMenu()
+    local dialog
+    dialog = ButtonDialog:new{
+        title = T("Sync Mode"),
+        buttons = {
+            {
+                {
+                    text = T("Daily Sync (Incremental)"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:syncNow({ full_offline = false })
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Offline Full (Text + All Imgs)"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:syncNow({ full_offline = true })
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Cancel"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function FeedList:syncNow(opts)
     self.cfg = Config.load()
     if not Config.isConfigured(self.cfg) then
         SettingsUI.showServerDialog(function(new_cfg)
             self.cfg = new_cfg
-            self:syncNow()
+            self:syncNow(opts)
         end)
         return
     end
@@ -968,7 +1003,7 @@ function FeedList:syncNow()
             msg = InfoMessage:new{ text = stage_text }
             UIManager:show(msg)
             UIManager:forceRePaint()
-        end)
+        end, opts)
         UIManager:close(msg)
 
         if ok then

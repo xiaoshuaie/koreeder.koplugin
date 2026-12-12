@@ -893,6 +893,12 @@ test("store: incremental sync uses after_entry_id, drops cleared feeds via count
     assertEq(state.entries[1].id, 504, "newest entry 504 is first in sliding queue")
     assertEq(state.entries[2].id, 503, "existing entry 503 preserved without re-downloading")
     assertEq(#state.feeds, 2, "hide_globally feed excluded from local feed list")
+
+    -- full_offline = true bypasses incremental after_entry_id and forces full re-pull
+    seen_after_id = "UNSET"
+    local ok_full = Store.sync(state, mock_api, cfg, nil, { full_offline = true })
+    assertTrue(ok_full, "full_offline sync succeeds")
+    assertEq(seen_after_id, nil, "full_offline sync pulls full window without after_entry_id")
 end)
 
 test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", function()

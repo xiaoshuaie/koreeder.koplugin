@@ -28,6 +28,9 @@ local ZH = {
 
     -- Home & menus
     ["Sync"]              = "立即同步",
+    ["Sync Mode"]         = "同步模式",
+    ["Daily Sync (Incremental)"] = "日常同步（增量快拉）",
+    ["Offline Full (Text + All Imgs)"] = "离线全量（重拉 + 全部图片）",
     ["Server"]            = "服务器",
     ["Refresh Server"]    = "刷新源",
     ["Preferences"]       = "偏好设置",

@@ -367,7 +367,9 @@ end
 --    read) + refresh only feeds whose unread count decreased on another device
 -- 3. Use 100-entry batches + per-batch GC to stay safely under 512MB Kindle RAM
 -- 4. Maintain a newest-first sliding queue capped at max_sync_entries
-function Store.sync(state, api, cfg, on_progress)
+function Store.sync(state, api, cfg, on_progress, opts)
+    opts = opts or {}
+    local full_offline = opts.full_offline == true
     local ok, err = Store.flushPending(state, api, cfg)
     if not ok then
         return false, err
@@ -438,10 +440,10 @@ function Store.sync(state, api, cfg, on_progress)
         return true, nil
     end
 
-    -- Decide between fast incremental sync and full initial sync
+    -- Decide between fast incremental sync and full pull (forced when full_offline = true)
     local existing_entries = state.entries or {}
     local counters = nil
-    if (state.last_sync or 0) > 0 and #existing_entries > 0 and api.fetchFeedCounters then
+    if (not full_offline) and (state.last_sync or 0) > 0 and #existing_entries > 0 and api.fetchFeedCounters then
         local c_res = api.fetchFeedCounters(cfg)
         if type(c_res) == "table" and type(c_res.unreads) == "table" then
             counters = c_res.unreads
@@ -618,8 +620,9 @@ function Store.sync(state, api, cfg, on_progress)
     Store.save(state)
 
     pcall(pruneOrphanBodies, valid_ids)
-    pcall(ImgCache.prune, 7, cfg.image_cache_max_mb)
-    if cfg.show_images and cfg.cache_images_on_sync then
+    local cache_mb_cap = full_offline and math.max(tonumber(cfg.image_cache_max_mb) or 100, 300) or cfg.image_cache_max_mb
+    pcall(ImgCache.prune, 7, cache_mb_cap)
+    if cfg.show_images and (cfg.cache_images_on_sync or full_offline) then
         if on_progress then
             pcall(on_progress, T("Caching images…"))
         end
@@ -627,7 +630,7 @@ function Store.sync(state, api, cfg, on_progress)
             if on_progress then
                 pcall(on_progress, string.format("%s (%d/%d)", T("Caching images…"), done, total))
             end
-        end)
+        end, { full_offline = full_offline })
     end
     collectgarbage("collect")
 
