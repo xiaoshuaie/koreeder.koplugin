@@ -198,6 +198,50 @@ local function fontDisplayName(font_val)
     return (base:gsub("%.[^%.]+$", ""))
 end
 
+local function bilingualModeLabel(mode)
+    if mode == "zh" then return T("Chinese Only") end
+    if mode == "en" then return T("Original Only") end
+    return T("Bilingual")
+end
+
+local function nextBilingualMode(mode)
+    if mode == "zh" then return "en" end
+    if mode == "en" then return "both" end
+    return "zh"
+end
+
+function ArticleReader.bilingualModeLabel(mode)
+    return bilingualModeLabel(mode)
+end
+
+function ArticleReader.nextBilingualMode(mode)
+    return nextBilingualMode(mode)
+end
+
+function ArticleReader.bilingualCss(mode)
+    if mode == "zh" then
+        return [[
+        .ko-en { display: none !important; }
+        .ko-zh { margin: 0.65em 0; padding-left: 0; border-left: none; color: #000; }
+        ]]
+    elseif mode == "en" then
+        return [[
+        .ko-zh { display: none !important; }
+        ]]
+    end
+    return [[
+        .ko-zh {
+            color: #222;
+            margin: -0.2em 0 0.85em 0;
+            padding-left: 0.65em;
+            border-left: 2px solid #888;
+        }
+        li .ko-zh {
+            margin: 0.25em 0 0.45em 0;
+        }
+    ]]
+end
+
 local function buildCss(cfg)
     local fs = tonumber(cfg.reader_font_size) or 22
     local lh = tonumber(cfg.reader_line_height) or 1.55
@@ -267,7 +311,8 @@ local function buildCss(cfg)
             color: #000;
             text-decoration: underline;
         }
-    ]], font_face_rule, ff, fs, lh)
+        %s
+    ]], font_face_rule, ff, fs, lh, ArticleReader.bilingualCss(cfg.bilingual_mode))
 end
 
 function ArticleReader:init()
@@ -865,6 +910,13 @@ function ArticleReader:showTypographyDialog()
                         self:showFontPicker()
                     end,
                 },
+                {
+                    text = T("Display: ") .. bilingualModeLabel(self.cfg.bilingual_mode),
+                    callback = function()
+                        Config.set("bilingual_mode", nextBilingualMode(self.cfg.bilingual_mode))
+                        applyAndReopen()
+                    end,
+                },
             },
             {
                 {
@@ -950,6 +1002,7 @@ function ArticleReader.exportEntryToHtml(entry, cfg)
         "hr { border: 0; border-top: 1px solid #999; margin: 0.6em 0 1em 0; }",
         "img { max-width: 100%; height: auto; display: block; margin: 0.6em auto; }",
         "blockquote { margin: 0.6em 0; padding-left: 0.8em; border-left: 3px solid #666; }",
+        ArticleReader.bilingualCss(cfg.bilingual_mode),
         "</style></head><body>",
         "<h1>", escapeHtml(entry.title), "</h1>",
         '<div class="meta">', table.concat(meta_parts, " · "), "</div>",

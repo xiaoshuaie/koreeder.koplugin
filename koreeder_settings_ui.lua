@@ -266,6 +266,18 @@ function SettingsUI.showMenu(on_changed)
                         reopen()
                     end,
                 },
+                {
+                    text = T("Display: ") .. (
+                        cfg.bilingual_mode == "zh" and T("Chinese Only")
+                        or (cfg.bilingual_mode == "en" and T("Original Only") or T("Bilingual"))
+                    ),
+                    callback = function()
+                        local next_m = (cfg.bilingual_mode == "zh") and "en"
+                            or ((cfg.bilingual_mode == "en") and "both" or "zh")
+                        Config.set("bilingual_mode", next_m)
+                        reopen()
+                    end,
+                },
             },
             {
                 {

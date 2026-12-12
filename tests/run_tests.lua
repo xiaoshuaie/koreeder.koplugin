@@ -894,6 +894,29 @@ test("store: incremental sync uses after_entry_id, drops cleared feeds via count
     assertEq(#state.feeds, 2, "hide_globally feed excluded from local feed list")
 end)
 
+test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", function()
+    local ArticleReader = require("koreeder_reader")
+    local KOReeder = require("main")
+
+    assertTrue(ArticleReader.bilingualCss("both"):find("border-left", 1, true) ~= nil, "both mode styles .ko-zh")
+    assertTrue(ArticleReader.bilingualCss("zh"):find(".ko-en { display: none", 1, true) ~= nil, "zh mode hides .ko-en")
+    assertTrue(ArticleReader.bilingualCss("en"):find(".ko-zh { display: none", 1, true) ~= nil, "en mode hides .ko-zh")
+
+    Config.set("bilingual_mode", "both")
+    local plugin = KOReeder:new{
+        ui = {
+            menu = { registerToMainMenu = function() end },
+            document = { file = "/mnt/us/koreader/koreeder/articles/article_201.html" },
+        },
+    }
+    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 1 returns true")
+    assertEq(Config.load().bilingual_mode, "zh", "both -> zh")
+    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 2 returns true")
+    assertEq(Config.load().bilingual_mode, "en", "zh -> en")
+    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 3 returns true")
+    assertEq(Config.load().bilingual_mode, "both", "en -> both")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

@@ -103,6 +103,10 @@ local ZH = {
     ["LXGW WenKai"]        = "霞鹜文楷",
     ["Source Han Serif"]   = "思源宋体",
     ["Sans"]               = "黑体",
+    ["Display: "]          = "双语显示: ",
+    ["Bilingual"]          = "双语对照",
+    ["Chinese Only"]       = "仅看中文",
+    ["Original Only"]      = "仅看原文",
 
     -- Settings
     ["Settings"]           = "设置",

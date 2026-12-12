@@ -55,6 +55,12 @@ function KOReeder:onDispatcherRegisterActions()
         title = _("KO Reeder: Prev Article"),
         reader = true,
     })
+    Dispatcher:registerAction("koreeder_toggle_bilingual", {
+        category = "none",
+        event = "KOReederToggleBilingual",
+        title = _("KO Reeder: Toggle Bilingual"),
+        reader = true,
+    })
 end
 
 function KOReeder:_isViewingNativeArticle()
@@ -100,6 +106,35 @@ function KOReeder:onKOReederPrevArticle()
     if not self:_isViewingNativeArticle() then return false end
     self._native_end_ts = nil
     return self:_stepNativeArticle(-1)
+end
+
+function KOReeder:onKOReederToggleBilingual()
+    local Config = require("koreeder_config")
+    local ArticleReader = require("koreeder_reader")
+    local Notification = require("ui/widget/notification")
+    local T = require("koreeder_i18n").t
+    local cfg = Config.load()
+    local next_mode = ArticleReader.nextBilingualMode(cfg.bilingual_mode)
+    Config.set("bilingual_mode", next_mode)
+
+    if self:_isViewingNativeArticle() then
+        local session = Config._native_session
+        if session and session.entries and session.entries[session.index] then
+            ArticleReader.openEntryInNativeReader(session.entries[session.index], {
+                entries     = session.entries,
+                index       = session.index,
+                state       = session.state,
+                resume_view = session.resume_view,
+                show_hint   = false,
+            })
+        end
+    end
+
+    UIManager:show(Notification:new{
+        text = T("Display: ") .. ArticleReader.bilingualModeLabel(next_mode),
+        timeout = 2,
+    })
+    return true
 end
 
 -- When reading a KO Reeder article in KOReader's native ReaderUI, require 2
@@ -179,6 +214,21 @@ function KOReeder:addToMainMenu(menu_items)
         sorting_hint = "search",
         callback = function()
             self:onOpenKOReeder()
+        end,
+    }
+    menu_items.koreeder_bilingual = {
+        text_func = function()
+            local Config = require("koreeder_config")
+            local ArticleReader = require("koreeder_reader")
+            local T = require("koreeder_i18n").t
+            return T("Display: ") .. ArticleReader.bilingualModeLabel(Config.load().bilingual_mode)
+        end,
+        sorting_hint = "search",
+        enabled_func = function()
+            return self:_isViewingNativeArticle()
+        end,
+        callback = function()
+            self:onKOReederToggleBilingual()
         end,
     }
 end
