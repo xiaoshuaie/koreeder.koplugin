@@ -108,32 +108,88 @@ function KOReeder:onKOReederPrevArticle()
     return self:_stepNativeArticle(-1)
 end
 
-function KOReeder:onKOReederToggleBilingual()
+function KOReeder:_applyBilingualModeInNative(mode)
     local Config = require("koreeder_config")
     local ArticleReader = require("koreeder_reader")
     local Notification = require("ui/widget/notification")
     local T = require("koreeder_i18n").t
-    local cfg = Config.load()
-    local next_mode = ArticleReader.nextBilingualMode(cfg.bilingual_mode)
-    Config.set("bilingual_mode", next_mode)
+    Config.set("bilingual_mode", mode)
 
     if self:_isViewingNativeArticle() then
         local session = Config._native_session
-        if session and session.entries and session.entries[session.index] then
-            ArticleReader.openEntryInNativeReader(session.entries[session.index], {
-                entries     = session.entries,
-                index       = session.index,
-                state       = session.state,
-                resume_view = session.resume_view,
-                show_hint   = false,
-            })
+        local entry = session and session.entries and session.entries[session.index]
+        if entry then
+            local cfg = Config.load()
+            local ok_r, ReaderUI = pcall(require, "apps/reader/readerui")
+            if ok_r and ReaderUI and ReaderUI.instance and ReaderUI.instance.reloadDocument then
+                -- Safe in-place reload: rewrite HTML AFTER crengine closes the open file handle!
+                Config._switching_native = true
+                ReaderUI.instance:reloadDocument(function()
+                    ArticleReader.exportEntryToHtml(entry, cfg)
+                end, true, function()
+                    Config._switching_native = false
+                end)
+            else
+                ArticleReader.openEntryInNativeReader(entry, {
+                    entries     = session.entries,
+                    index       = session.index,
+                    state       = session.state,
+                    resume_view = session.resume_view,
+                    show_hint   = false,
+                })
+            end
         end
     end
 
     UIManager:show(Notification:new{
-        text = T("Display: ") .. ArticleReader.bilingualModeLabel(next_mode),
+        text = T("Display: ") .. ArticleReader.bilingualModeLabel(mode),
         timeout = 2,
     })
+    return true
+end
+
+function KOReeder:onKOReederToggleBilingual()
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local Config = require("koreeder_config")
+    local T = require("koreeder_i18n").t
+    local cur = Config.load().bilingual_mode or "both"
+    local dialog
+    local function pick(mode)
+        UIManager:close(dialog)
+        self:_applyBilingualModeInNative(mode)
+    end
+    dialog = ButtonDialog:new{
+        title = T("Display Mode"),
+        buttons = {
+            {
+                {
+                    text = (cur == "both" and "✓ " or "") .. T("Bilingual"),
+                    callback = function() pick("both") end,
+                },
+                {
+                    text = (cur == "zh" and "✓ " or "") .. T("Chinese Only"),
+                    callback = function() pick("zh") end,
+                },
+            },
+            {
+                {
+                    text = (cur == "en" and "✓ " or "") .. T("Original Only"),
+                    callback = function() pick("en") end,
+                },
+                {
+                    text = (cur == "digest" and "✓ " or "") .. T("Digest"),
+                    callback = function() pick("digest") end,
+                },
+            },
+            {
+                {
+                    text = T("Cancel"),
+                    callback = function() UIManager:close(dialog) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
     return true
 end
 

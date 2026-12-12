@@ -914,31 +914,39 @@ test("store: incremental sync uses after_entry_id, drops cleared feeds via count
     assertEq(seen_after_id, nil, "full_offline sync pulls full window without after_entry_id")
 end)
 
-test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", function()
+test("bilingual: CSS modes (both/zh/en/digest), Page-1 digest lead, and safe reloadDocument", function()
     local ArticleReader = require("koreeder_reader")
     local KOReeder = require("main")
+    local ReaderUI = require("apps/reader/readerui")
 
     assertTrue(ArticleReader.bilingualCss("both", true):find("border-left", 1, true) ~= nil, "both mode styles .ko-zh")
     assertTrue(ArticleReader.bilingualCss("zh", true):find(".ko-en { display: none", 1, true) ~= nil, "zh mode hides .ko-en")
     assertTrue(ArticleReader.bilingualCss("en", true):find(".ko-zh { display: none", 1, true) ~= nil, "en mode hides .ko-zh")
-    assertTrue(ArticleReader.bilingualCss("digest", true):find(".ko-article-body { display: none", 1, true) ~= nil, "digest mode hides body when digest exists")
-    assertTrue(ArticleReader.bilingualCss("digest", false):find(".ko-article-body { display: none", 1, true) == nil, "digest mode falls back to body on short articles without digest")
+    assertTrue(ArticleReader.bilingualCss("both", true):find("page-break-after: always", 1, true) ~= nil, "Page-1 digest has clean page break before full text")
 
-    Config.set("bilingual_mode", "both")
+    -- Native reader mode switch uses safe reloadDocument(after_close_cb, true) instead of overwriting open file
+    local reload_called = 0
+    ReaderUI.instance = {
+        reloadDocument = function(_, after_close_cb, seamless, after_open_cb)
+            reload_called = reload_called + 1
+            assertEq(seamless, true, "reloadDocument uses seamless=true")
+            if after_close_cb then after_close_cb() end
+            if after_open_cb then after_open_cb() end
+        end,
+    }
+    local state = Store.load()
+    Config._native_session = { entries = state.entries, index = 1, state = state }
     local plugin = KOReeder:new{
         ui = {
             menu = { registerToMainMenu = function() end },
             document = { file = "/mnt/us/koreader/koreeder/articles/article_201.html" },
         },
     }
-    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 1 returns true")
-    assertEq(Config.load().bilingual_mode, "zh", "both -> zh")
-    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 2 returns true")
-    assertEq(Config.load().bilingual_mode, "en", "zh -> en")
-    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 3 returns true")
-    assertEq(Config.load().bilingual_mode, "digest", "en -> digest")
-    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 4 returns true")
-    assertEq(Config.load().bilingual_mode, "both", "digest -> both")
+    assertEq(plugin:onKOReederToggleBilingual(), true, "opens 4-button Display Mode picker")
+    assertEq(plugin:_applyBilingualModeInNative("zh"), true, "direct switch to zh succeeds")
+    assertEq(Config.load().bilingual_mode, "zh", "mode saved as zh")
+    assertEq(reload_called, 1, "safe reloadDocument called once")
+    ReaderUI.instance = nil
 
     -- Sanitizer-proof applyDisplayMode tests (no class/data-* attributes required!)
     local sample = "<aside><h2>提炼导读 · SCQA 工程导读</h2><p>核心结论</p></aside><hr/><p>Cloudflare mitigates massive DDoS attacks at the edge.</p><p>Cloudflare 在边缘节点缓解大规模 DDoS 攻击。</p>"
@@ -949,7 +957,7 @@ test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", funct
     local m_zh = ArticleReader.applyDisplayMode(sample, "zh")
     assertTrue(m_zh:find("缓解大规模", 1, true) ~= nil, "zh mode keeps Chinese")
     assertTrue(m_zh:find("Cloudflare mitigates", 1, true) == nil, "zh mode strips English")
-    assertTrue(m_zh:find("提炼导读", 1, true) == nil, "zh mode strips digest")
+    assertTrue(m_zh:find("ko-digest-lead", 1, true) ~= nil, "zh mode keeps Page-1 digest lead before full text")
     local m_en = ArticleReader.applyDisplayMode(sample, "en")
     assertTrue(m_en:find("Cloudflare mitigates", 1, true) ~= nil, "en mode keeps English")
     assertTrue(m_en:find("缓解大规模", 1, true) == nil, "en mode strips Chinese")

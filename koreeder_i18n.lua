@@ -107,10 +107,15 @@ local ZH = {
     ["Source Han Serif"]   = "思源宋体",
     ["Sans"]               = "黑体",
     ["Display: "]          = "双语显示: ",
+    ["Display Mode"]       = "阅读模式",
     ["Bilingual"]          = "双语对照",
     ["Chinese Only"]       = "仅看中文",
     ["Original Only"]      = "仅看原文",
-    ["Digest"]             = "提炼导读",
+    ["Digest"]             = "仅看导读",
+    ["Both"]               = "双语",
+    ["ZH"]                 = "中文",
+    ["EN"]                 = "原文",
+    ["Sum"]                = "导读",
 
     -- Settings
     ["Settings"]           = "设置",

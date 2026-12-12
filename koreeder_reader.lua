@@ -313,64 +313,61 @@ function ArticleReader.applyDisplayMode(html, mode)
             return full1 .. "\n" .. full2
         end)
     end
+
+    -- If the article has an executive digest, place it cleanly on Page 1
+    -- followed by a page break so flipping 1 page flows right into full text!
+    if digest then
+        return '<div class="ko-digest-lead">' .. digest .. '</div><div class="ko-article-body">' .. body .. "</div>"
+    end
     return body
 end
 
 function ArticleReader.bilingualCss(mode, has_digest)
     local digest_style = [[
-        .ko-digest {
-            margin: 0.2em 0 0.8em 0;
-            padding: 0.6em 0.8em;
+        .ko-digest-lead {
+            page-break-after: always;
+            break-after: page;
+            margin: 0 0 1em 0;
+            padding: 0.4em 0.7em;
             border-left: 3px solid #333;
             background: #f5f5f5;
         }
-        .ko-digest-head {
-            font-weight: bold;
-            font-size: 0.9em;
-            color: #333;
-            margin-bottom: 0.45em;
+        .ko-digest-only aside, .ko-digest-lead aside {
+            margin: 0;
+            padding: 0;
+        }
+        .ko-digest-only h2, .ko-digest-lead h2 {
+            font-size: 1.05em;
+            margin: 0 0 0.4em 0;
             border-bottom: 1px solid #bbb;
             padding-bottom: 0.25em;
         }
-        .ko-digest-tldr {
-            margin: 0.4em 0 0.6em 0;
+        .ko-digest-only h3, .ko-digest-lead h3 {
+            font-size: 0.98em;
+            margin: 0.55em 0 0.2em 0;
         }
-        .ko-digest h3 {
-            font-size: 1.02em;
-            margin: 0.6em 0 0.25em 0;
-        }
-        .ko-digest ul {
+        .ko-digest-only ul, .ko-digest-lead ul {
             margin: 0.2em 0 0.4em 0;
             padding-left: 1.2em;
         }
-        .ko-digest li {
+        .ko-digest-only li, .ko-digest-lead li {
             margin: 0.25em 0;
         }
     ]]
-    if mode == "digest" then
-        if has_digest then
-            return digest_style .. [[
-        .ko-article-body { display: none !important; }
-        .ko-digest { border-left: none; background: transparent; padding: 0; }
-        ]]
-        end
-        -- Short article without digest: fall back to showing normal body
-        mode = "both"
+    if mode == "digest" and has_digest then
+        return digest_style
     end
     if mode == "zh" then
         return digest_style .. [[
-        .ko-digest { display: none !important; }
         .ko-en { display: none !important; }
         .ko-zh { margin: 0.65em 0; padding-left: 0; border-left: none; color: #000; }
         ]]
     elseif mode == "en" then
         return digest_style .. [[
-        .ko-digest { display: none !important; }
         .ko-zh { display: none !important; }
         ]]
     end
     return digest_style .. [[
-        .ko-digest { display: none !important; }
         .ko-zh {
             color: #222;
             margin: -0.2em 0 0.85em 0;
@@ -1052,10 +1049,33 @@ function ArticleReader:showTypographyDialog()
                         self:showFontPicker()
                     end,
                 },
+            },
+            {
                 {
-                    text = T("Display: ") .. bilingualModeLabel(self.cfg.bilingual_mode),
+                    text = ((self.cfg.bilingual_mode or "both") == "both" and "✓ " or "") .. T("Both"),
                     callback = function()
-                        Config.set("bilingual_mode", nextBilingualMode(self.cfg.bilingual_mode))
+                        Config.set("bilingual_mode", "both")
+                        applyAndReopen()
+                    end,
+                },
+                {
+                    text = (self.cfg.bilingual_mode == "zh" and "✓ " or "") .. T("ZH"),
+                    callback = function()
+                        Config.set("bilingual_mode", "zh")
+                        applyAndReopen()
+                    end,
+                },
+                {
+                    text = (self.cfg.bilingual_mode == "en" and "✓ " or "") .. T("EN"),
+                    callback = function()
+                        Config.set("bilingual_mode", "en")
+                        applyAndReopen()
+                    end,
+                },
+                {
+                    text = (self.cfg.bilingual_mode == "digest" and "✓ " or "") .. T("Sum"),
+                    callback = function()
+                        Config.set("bilingual_mode", "digest")
                         applyAndReopen()
                     end,
                 },
