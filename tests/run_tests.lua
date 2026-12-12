@@ -1089,7 +1089,7 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     local KOReeder = require("main")
     Config._open_stack = { { _dummy = 1 }, { _dummy = 2 } }
     Config._resume_view = { mode = "unread" }
-    local p = KOReeder:new{ ui = {} }
+    local p = KOReeder:new{ ui = { menu = { registerToMainMenu = function() end } } }
     assertEq(p:onExit(), false, "onExit returns false so KOReader continues exiting")
     assertEq(#Config._open_stack, 0, "onExit closes all buried KO Reeder windows")
     assertEq(Config._resume_view, nil, "onExit clears resume_view")
