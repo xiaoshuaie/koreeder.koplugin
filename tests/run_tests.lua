@@ -899,9 +899,11 @@ test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", funct
     local ArticleReader = require("koreeder_reader")
     local KOReeder = require("main")
 
-    assertTrue(ArticleReader.bilingualCss("both"):find("border-left", 1, true) ~= nil, "both mode styles .ko-zh")
-    assertTrue(ArticleReader.bilingualCss("zh"):find(".ko-en { display: none", 1, true) ~= nil, "zh mode hides .ko-en")
-    assertTrue(ArticleReader.bilingualCss("en"):find(".ko-zh { display: none", 1, true) ~= nil, "en mode hides .ko-zh")
+    assertTrue(ArticleReader.bilingualCss("both", true):find("border-left", 1, true) ~= nil, "both mode styles .ko-zh")
+    assertTrue(ArticleReader.bilingualCss("zh", true):find(".ko-en { display: none", 1, true) ~= nil, "zh mode hides .ko-en")
+    assertTrue(ArticleReader.bilingualCss("en", true):find(".ko-zh { display: none", 1, true) ~= nil, "en mode hides .ko-zh")
+    assertTrue(ArticleReader.bilingualCss("digest", true):find(".ko-article-body { display: none", 1, true) ~= nil, "digest mode hides body when digest exists")
+    assertTrue(ArticleReader.bilingualCss("digest", false):find(".ko-article-body { display: none", 1, true) == nil, "digest mode falls back to body on short articles without digest")
 
     Config.set("bilingual_mode", "both")
     local plugin = KOReeder:new{
@@ -915,7 +917,9 @@ test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", funct
     assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 2 returns true")
     assertEq(Config.load().bilingual_mode, "en", "zh -> en")
     assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 3 returns true")
-    assertEq(Config.load().bilingual_mode, "both", "en -> both")
+    assertEq(Config.load().bilingual_mode, "digest", "en -> digest")
+    assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 4 returns true")
+    assertEq(Config.load().bilingual_mode, "both", "digest -> both")
 end)
 
 -- Cleanup temp dir

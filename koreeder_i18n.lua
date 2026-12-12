@@ -107,6 +107,7 @@ local ZH = {
     ["Bilingual"]          = "双语对照",
     ["Chinese Only"]       = "仅看中文",
     ["Original Only"]      = "仅看原文",
+    ["Digest"]             = "提炼导读",
 
     -- Settings
     ["Settings"]           = "设置",

@@ -269,11 +269,13 @@ function SettingsUI.showMenu(on_changed)
                 {
                     text = T("Display: ") .. (
                         cfg.bilingual_mode == "zh" and T("Chinese Only")
-                        or (cfg.bilingual_mode == "en" and T("Original Only") or T("Bilingual"))
+                        or (cfg.bilingual_mode == "en" and T("Original Only")
+                        or (cfg.bilingual_mode == "digest" and T("Digest") or T("Bilingual")))
                     ),
                     callback = function()
                         local next_m = (cfg.bilingual_mode == "zh") and "en"
-                            or ((cfg.bilingual_mode == "en") and "both" or "zh")
+                            or ((cfg.bilingual_mode == "en") and "digest"
+                            or ((cfg.bilingual_mode == "digest") and "both" or "zh"))
                         Config.set("bilingual_mode", next_m)
                         reopen()
                     end,

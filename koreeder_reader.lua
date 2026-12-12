@@ -201,12 +201,14 @@ end
 local function bilingualModeLabel(mode)
     if mode == "zh" then return T("Chinese Only") end
     if mode == "en" then return T("Original Only") end
+    if mode == "digest" then return T("Digest") end
     return T("Bilingual")
 end
 
 local function nextBilingualMode(mode)
     if mode == "zh" then return "en" end
-    if mode == "en" then return "both" end
+    if mode == "en" then return "digest" end
+    if mode == "digest" then return "both" end
     return "zh"
 end
 
@@ -218,18 +220,66 @@ function ArticleReader.nextBilingualMode(mode)
     return nextBilingualMode(mode)
 end
 
-function ArticleReader.bilingualCss(mode)
+function ArticleReader.hasDigest(html)
+    if not html or html == "" then return false end
+    return html:find("ko-digest", 1, true) ~= nil
+end
+
+function ArticleReader.bilingualCss(mode, has_digest)
+    local digest_style = [[
+        .ko-digest {
+            margin: 0.2em 0 0.8em 0;
+            padding: 0.6em 0.8em;
+            border-left: 3px solid #333;
+            background: #f5f5f5;
+        }
+        .ko-digest-head {
+            font-weight: bold;
+            font-size: 0.9em;
+            color: #333;
+            margin-bottom: 0.45em;
+            border-bottom: 1px solid #bbb;
+            padding-bottom: 0.25em;
+        }
+        .ko-digest-tldr {
+            margin: 0.4em 0 0.6em 0;
+        }
+        .ko-digest h3 {
+            font-size: 1.02em;
+            margin: 0.6em 0 0.25em 0;
+        }
+        .ko-digest ul {
+            margin: 0.2em 0 0.4em 0;
+            padding-left: 1.2em;
+        }
+        .ko-digest li {
+            margin: 0.25em 0;
+        }
+    ]]
+    if mode == "digest" then
+        if has_digest then
+            return digest_style .. [[
+        .ko-article-body { display: none !important; }
+        .ko-digest { border-left: none; background: transparent; padding: 0; }
+        ]]
+        end
+        -- Short article without digest: fall back to showing normal body
+        mode = "both"
+    end
     if mode == "zh" then
-        return [[
+        return digest_style .. [[
+        .ko-digest { display: none !important; }
         .ko-en { display: none !important; }
         .ko-zh { margin: 0.65em 0; padding-left: 0; border-left: none; color: #000; }
         ]]
     elseif mode == "en" then
-        return [[
+        return digest_style .. [[
+        .ko-digest { display: none !important; }
         .ko-zh { display: none !important; }
         ]]
     end
-    return [[
+    return digest_style .. [[
+        .ko-digest { display: none !important; }
         .ko-zh {
             color: #222;
             margin: -0.2em 0 0.85em 0;
@@ -242,7 +292,7 @@ function ArticleReader.bilingualCss(mode)
     ]]
 end
 
-local function buildCss(cfg)
+local function buildCss(cfg, has_digest)
     local fs = tonumber(cfg.reader_font_size) or 22
     local lh = tonumber(cfg.reader_line_height) or 1.55
     local font_val = cfg.reader_font_family or "default"
@@ -312,7 +362,7 @@ local function buildCss(cfg)
             text-decoration: underline;
         }
         %s
-    ]], font_face_rule, ff, fs, lh, ArticleReader.bilingualCss(cfg.bilingual_mode))
+    ]], font_face_rule, ff, fs, lh, ArticleReader.bilingualCss(cfg.bilingual_mode, has_digest))
 end
 
 function ArticleReader:init()
@@ -466,9 +516,10 @@ function ArticleReader:_buildLayout(restore_ratio)
     local footer_h = footer_buttons:getSize().h + Screen:scaleBySize(10)
     local html_h = h - title_bar:getHeight() - footer_h - sep_h - pad
 
+    local rendered_html = buildHtml(entry, self.cfg)
     self.html_widget = ScrollHtmlWidget:new{
-        html_body = buildHtml(entry, self.cfg),
-        css = buildCss(self.cfg),
+        html_body = rendered_html,
+        css = buildCss(self.cfg, ArticleReader.hasDigest(rendered_html)),
         html_resource_directory = ImgCache.getCacheDir(),
         default_font_size = tonumber(self.cfg.reader_font_size) or 22,
         width = w - pad * 2,
@@ -1002,7 +1053,7 @@ function ArticleReader.exportEntryToHtml(entry, cfg)
         "hr { border: 0; border-top: 1px solid #999; margin: 0.6em 0 1em 0; }",
         "img { max-width: 100%; height: auto; display: block; margin: 0.6em auto; }",
         "blockquote { margin: 0.6em 0; padding-left: 0.8em; border-left: 3px solid #666; }",
-        ArticleReader.bilingualCss(cfg.bilingual_mode),
+        ArticleReader.bilingualCss(cfg.bilingual_mode, ArticleReader.hasDigest(body)),
         "</style></head><body>",
         "<h1>", escapeHtml(entry.title), "</h1>",
         '<div class="meta">', table.concat(meta_parts, " · "), "</div>",
