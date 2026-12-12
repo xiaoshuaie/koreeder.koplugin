@@ -623,7 +623,11 @@ function Store.sync(state, api, cfg, on_progress)
         if on_progress then
             pcall(on_progress, T("Caching images…"))
         end
-        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent)
+        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent, function(done, total)
+            if on_progress then
+                pcall(on_progress, string.format("%s (%d/%d)", T("Caching images…"), done, total))
+            end
+        end)
     end
     collectgarbage("collect")
 

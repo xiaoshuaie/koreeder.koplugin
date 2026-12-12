@@ -21,10 +21,10 @@ Config.DEFAULTS = {
     sync_days                 = 10,     -- 0 = All unread; >0 = all unread within last N days
     max_sync_entries          = 0,      -- 0 = unlimited (governed purely by sync_days)
     show_images               = true,
-    cache_images_on_sync = true,
-    image_cache_entries  = 10,
-    image_cache_max_mb   = 40,
-    show_excerpt         = true,
+    cache_images_on_sync      = true,
+    image_cache_entries       = 40,
+    image_cache_max_mb        = 100,
+    show_excerpt              = true,
     hide_empty_folders        = true,
     mark_read_on_open         = true,
     open_in_native_by_default = false,
