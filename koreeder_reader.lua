@@ -226,9 +226,10 @@ end
 
 local function cleanBrokenHtmlJunk(html)
     if not html or html == "" then return "" end
-    -- Strip broken escaped HTML tags like qbitai's "< img id="wx_img" src="..." >"
-    local out = html:gsub("<p[^>]*>%s*&lt;%s*[Ii][Mm][Gg]%s+.-&gt;%s*</p>", "")
-    out = out:gsub("&lt;%s*[Ii][Mm][Gg]%s+[^&]-&gt;", "")
+    -- Strip broken escaped HTML tags with stray space after '<' (like qbitai's "< img id="wx_img" ...>"),
+    -- while preserving valid security XSS code examples like "<img src=x onerror=...>".
+    local out = html:gsub("<p[^>]*>%s*&lt;%s+[Ii][Mm][Gg]%s+.-&gt;%s*</p>", "")
+    out = out:gsub("&lt;%s+[Ii][Mm][Gg]%s+[^&]-&gt;", "")
     return out
 end
 
