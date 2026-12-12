@@ -237,6 +237,19 @@ function KOReeder.closeAllInstances()
     Config._open_stack = {}
 end
 
+function KOReeder:onExit()
+    local Config = require("koreeder_config")
+    KOReeder.closeAllInstances()
+    Config._resume_view = nil
+    Config._native_session = nil
+    return false
+end
+
+function KOReeder:onShowHomescreen()
+    KOReeder.closeAllInstances()
+    return false
+end
+
 function KOReeder:onOpenKOReeder()
     -- Defer closing/showing windows to nextTick so we NEVER mutate
     -- UIManager._window_stack while UIManager:sendEvent is iterating it.

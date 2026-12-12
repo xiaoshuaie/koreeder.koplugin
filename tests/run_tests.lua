@@ -1083,6 +1083,16 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     local filtered = list:_getFilteredEntries()
     assertEq(#filtered, 1, "FeedList filters by effective cat:* category")
     assertEq(filtered[1].id, 1, "FeedList returns the AI 前沿 tagged entry")
+
+    -- onExit / onShowHomescreen must close any buried KO Reeder stack without blocking exit
+    local Config = require("koreeder_config")
+    local KOReeder = require("main")
+    Config._open_stack = { { _dummy = 1 }, { _dummy = 2 } }
+    Config._resume_view = { mode = "unread" }
+    local p = KOReeder:new{ ui = {} }
+    assertEq(p:onExit(), false, "onExit returns false so KOReader continues exiting")
+    assertEq(#Config._open_stack, 0, "onExit closes all buried KO Reeder windows")
+    assertEq(Config._resume_view, nil, "onExit clears resume_view")
 end)
 
 -- Cleanup temp dir
