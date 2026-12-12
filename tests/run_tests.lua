@@ -939,6 +939,16 @@ test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", funct
     assertTrue(m_both:find("Cloudflare mitigates", 1, true) ~= nil, "both mode keeps English")
 end)
 
+test("api: streaming gzip decompression via libz FFI", function()
+    local API = require("koreeder_api")
+    assertTrue(API.hasGzipSupport(), "libz FFI gzip support available")
+    -- Real gzip stream of '{"ok":true,"msg":"hello koreeder"}'
+    local gz = "\31\139\8\0\0\0\0\0\2\255\171\86\202\207\86\178\42\41\42\77\213\81\202\45\78\87\178\82\202\72\205\201\201\87\200\206\47\74\77\77\73\45\82\170\5\0\234\128\51\181\34\0\0\0"
+    local out, err = API.gunzip(gz)
+    assertEq(err, nil, "gunzip succeeds without error")
+    assertEq(out, '{"ok":true,"msg":"hello koreeder"}', "gunzip restores exact JSON payload")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

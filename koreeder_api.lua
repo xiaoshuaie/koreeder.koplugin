@@ -14,6 +14,102 @@ local API = {}
 
 local TIMEOUT_SEC     = 10
 local LAN_TIMEOUT_SEC = 3
+local GZIP_CHUNK_SIZE = 65536           -- 64 KB reusable C inflate buffer
+local GZIP_MAX_OUTPUT = 16 * 1024 * 1024 -- 16 MB hard cap (guards 512MB e-ink RAM)
+
+-- Optional streaming gzip decompression via LuaJIT FFI + KOReader's bundled libz.
+-- If FFI/libz is unavailable, Accept-Encoding: gzip is omitted and plain JSON is used.
+local _ok_ffi, _ffi = pcall(require, "ffi")
+local _libz = nil
+if _ok_ffi and _ffi then
+    local ok_def = pcall(_ffi.cdef, [[
+        typedef struct ko_z_stream_s {
+            const unsigned char *next_in;
+            unsigned int avail_in;
+            unsigned long total_in;
+            unsigned char *next_out;
+            unsigned int avail_out;
+            unsigned long total_out;
+            const char *msg;
+            void *state;
+            void *zalloc;
+            void *zfree;
+            void *opaque;
+            int data_type;
+            unsigned long adler;
+            unsigned long reserved;
+        } ko_z_stream;
+        int inflateInit2_(ko_z_stream *strm, int windowBits, const char *version, int stream_size);
+        int inflate(ko_z_stream *strm, int flush);
+        int inflateEnd(ko_z_stream *strm);
+        const char *zlibVersion(void);
+    ]])
+    if ok_def then
+        local ok_l, lib = pcall(function()
+            if _ffi.loadlib then return _ffi.loadlib("z", 1) end
+            return _ffi.load("z")
+        end)
+        if ok_l and lib then
+            _libz = lib
+        end
+    end
+end
+
+function API.hasGzipSupport()
+    return _libz ~= nil
+end
+
+function API.gunzip(data)
+    if not _libz or not data or #data < 2 then return nil, "zlib unavailable" end
+    -- Verify gzip magic bytes (0x1f 0x8b)
+    if data:byte(1) ~= 0x1f or data:byte(2) ~= 0x8b then
+        return data, nil
+    end
+    local strm = _ffi.new("ko_z_stream")
+    -- 16 + 15 = 31: enable gzip header decoding with max window bits
+    local rc = _libz.inflateInit2_(strm, 31, _libz.zlibVersion(), _ffi.sizeof("ko_z_stream"))
+    if rc ~= 0 then
+        return nil, "inflateInit2 failed: " .. tostring(rc)
+    end
+
+    local out_buf = _ffi.new("unsigned char[?]", GZIP_CHUNK_SIZE)
+    local chunks = {}
+    local total_out = 0
+    strm.next_in = _ffi.cast("const unsigned char *", data)
+    strm.avail_in = #data
+
+    local Z_STREAM_END = 1
+    local Z_OK = 0
+    local err_msg = nil
+    while true do
+        strm.next_out = out_buf
+        strm.avail_out = GZIP_CHUNK_SIZE
+        rc = _libz.inflate(strm, 0)
+        local produced = GZIP_CHUNK_SIZE - tonumber(strm.avail_out)
+        if produced > 0 then
+            total_out = total_out + produced
+            if total_out > GZIP_MAX_OUTPUT then
+                err_msg = "gzip output exceeded safety cap"
+                break
+            end
+            table.insert(chunks, _ffi.string(out_buf, produced))
+        end
+        if rc == Z_STREAM_END then
+            break
+        elseif rc ~= Z_OK then
+            err_msg = "inflate failed: " .. tostring(rc)
+            break
+        end
+        if tonumber(strm.avail_in) == 0 and produced == 0 then
+            break
+        end
+    end
+    _libz.inflateEnd(strm)
+    if err_msg then
+        return nil, err_msg
+    end
+    return table.concat(chunks), nil
+end
 
 local function isPrivateLanUrl(url)
     if not url then return false end
@@ -32,8 +128,11 @@ end
 local function buildAuthHeaders(cfg)
     local headers = {
         ["Accept"] = "application/json",
-        ["User-Agent"] = "KO-Reeder/0.5.0 (KOReader)",
+        ["User-Agent"] = "KO-Reeder/0.16.5 (KOReader)",
     }
+    if _libz then
+        headers["Accept-Encoding"] = "gzip"
+    end
     if cfg.api_token and cfg.api_token ~= "" then
         headers["X-Auth-Token"] = cfg.api_token
     elseif cfg.username and cfg.username ~= "" then
@@ -78,13 +177,14 @@ local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
         req_opts.verify = "none"
     end
 
-    local ok, code, _, status_line = client.request(req_opts)
+    local ok, code, resp_headers, status_line = client.request(req_opts)
     if not ok then
         return nil, tostring(code or "network error")
     end
 
     local num_code = tonumber(code) or 0
     local raw = table.concat(resp_chunks)
+    resp_chunks = nil
 
     if num_code == 204 then
         return {}, nil
@@ -94,6 +194,24 @@ local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
     end
     if raw == "" then
         return {}, nil
+    end
+
+    -- Decompress gzip response transparently if server returned Content-Encoding: gzip
+    local ce = ""
+    if type(resp_headers) == "table" then
+        for k, v in pairs(resp_headers) do
+            if type(k) == "string" and k:lower() == "content-encoding" then
+                ce = tostring(v):lower()
+                break
+            end
+        end
+    end
+    if ce:find("gzip", 1, true) or (#raw >= 2 and raw:byte(1) == 0x1f and raw:byte(2) == 0x8b) then
+        local unzipped, zerr = API.gunzip(raw)
+        if not unzipped then
+            return nil, "Gzip decode failed: " .. tostring(zerr)
+        end
+        raw = unzipped
     end
 
     local decoded_ok, decoded = pcall(json.decode, raw)
