@@ -193,6 +193,25 @@ function Store.normalizeEntry(raw)
 end
 
 Store.SKIP_TAG = "koreeder:skipped"
+Store.CAT_TAG_PREFIX = "cat:"
+
+-- Resolve an entry's effective folder/category name:
+-- Prefer article-level "cat:<Name>" tag (e.g. from AI triage) when present,
+-- and fall back seamlessly to Miniflux's feed-level category_title.
+function Store.getEffectiveCategory(entry)
+    if not entry then return "Uncategorized" end
+    if type(entry.tags) == "table" then
+        for _, t in ipairs(entry.tags) do
+            if type(t) == "string" and t:sub(1, 4) == Store.CAT_TAG_PREFIX and #t > 4 then
+                return t:sub(5)
+            end
+        end
+    end
+    if entry.category_title and entry.category_title ~= "" then
+        return entry.category_title
+    end
+    return "Uncategorized"
+end
 
 local function ensureTag(tags, tag)
     local out = {}

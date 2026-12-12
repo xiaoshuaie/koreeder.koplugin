@@ -1026,6 +1026,41 @@ test("home: onClose also closes underlying KO Reeder RSS article in ReaderUI, ke
     package.loaded["apps/filemanager/filemanager"] = nil
 end)
 
+test("store/ui: article-level cat:* tag overrides feed category cleanly", function()
+    local Store = require("koreeder_store")
+    local ReederHome = require("koreeder_home")
+    local FeedList = require("koreeder_list")
+
+    local e_tagged = { id = 1, feed_id = 10, category_title = "All", tags = { "cat:AI 前沿" }, status = "unread" }
+    local e_plain  = { id = 2, feed_id = 10, category_title = "工程架构", tags = {}, status = "unread" }
+    assertEq(Store.getEffectiveCategory(e_tagged), "AI 前沿", "cat:* tag takes precedence over feed category")
+    assertEq(Store.getEffectiveCategory(e_plain), "工程架构", "falls back to feed category_title when untagged")
+
+    local st = {
+        entries = { e_tagged, e_plain },
+        feeds = { { id = 10, title = "InfoQ", category = "All" } },
+    }
+    local home = ReederHome:new{}
+    home.state = st
+    home.cfg.hide_empty_folders = true
+    local _, _, _, folders = home:_computeStats()
+    local folder_map = {}
+    for _, f in ipairs(folders) do folder_map[f.title] = f.unread end
+    assertEq(folder_map["AI 前沿"], 1, "ReederHome groups tagged entry under AI 前沿")
+    assertEq(folder_map["工程架构"], 1, "ReederHome keeps untagged entry under fallback category")
+    assertEq(folder_map["All"], nil, "empty legacy All folder hidden once entries are re-tagged")
+
+    local list = FeedList:new{
+        state = st,
+        filter_mode = "category",
+        filter_category_title = "AI 前沿",
+        unread_only = true,
+    }
+    local filtered = list:_getFilteredEntries()
+    assertEq(#filtered, 1, "FeedList filters by effective cat:* category")
+    assertEq(filtered[1].id, 1, "FeedList returns the AI 前沿 tagged entry")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

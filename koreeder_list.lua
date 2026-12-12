@@ -236,7 +236,7 @@ function FeedList:_getFilteredEntries()
         if self.filter_mode == "starred" then
             match_scope = (e.starred == true)
         elseif self.filter_mode == "category" then
-            local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+            local cat = Store.getEffectiveCategory(e)
             match_scope = (cat == self.filter_category_title)
         elseif self.filter_mode == "feed" then
             match_scope = (e.feed_id == self.filter_feed_id)

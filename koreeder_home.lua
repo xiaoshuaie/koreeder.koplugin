@@ -187,7 +187,7 @@ function ReederHome:_computeStats()
         end
         if e.status ~= "read" then
             unread_total = unread_total + 1
-            local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+            local cat = Store.getEffectiveCategory(e)
             cat_set[cat] = true
             cat_unread[cat] = (cat_unread[cat] or 0) + 1
         end
@@ -481,7 +481,7 @@ end
 function ReederHome:markFolderRead(category_title)
     local ids = {}
     for _, e in ipairs(self.state.entries or {}) do
-        local cat = (e.category_title and e.category_title ~= "") and e.category_title or "Uncategorized"
+        local cat = Store.getEffectiveCategory(e)
         if cat == category_title and e.status ~= "read" then
             table.insert(ids, e.id)
         end
@@ -499,14 +499,16 @@ end
 function ReederHome:showFeedPicker(category_title)
     local items = {}
     for _, f in ipairs(self.state.feeds or {}) do
-        local cat = (f.category and f.category ~= "") and f.category or "Uncategorized"
-        if not category_title or cat == category_title then
-            local unread_cnt = 0
-            for _, e in ipairs(self.state.entries or {}) do
-                if e.feed_id == f.id and e.status ~= "read" then
+        local feed_cat = (f.category and f.category ~= "") and f.category or "Uncategorized"
+        local unread_cnt = 0
+        for _, e in ipairs(self.state.entries or {}) do
+            if e.feed_id == f.id and e.status ~= "read" then
+                if not category_title or Store.getEffectiveCategory(e) == category_title then
                     unread_cnt = unread_cnt + 1
                 end
             end
+        end
+        if not category_title or feed_cat == category_title or unread_cnt > 0 then
             table.insert(items, {
                 text = f.title,
                 mandatory = unread_cnt > 0 and tostring(unread_cnt) or "",
