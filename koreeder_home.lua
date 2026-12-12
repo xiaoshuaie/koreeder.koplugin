@@ -232,7 +232,7 @@ function ReederHome:_refreshView()
         subtitle = subtitle,
         left_icon = "appbar.menu",
         left_icon_tap_callback = function() self:showMainMenu() end,
-        close_callback = function() UIManager:close(self) end,
+        close_callback = function() self:onClose() end,
     }
 
     local row_h = Screen:scaleBySize(56)
@@ -721,6 +721,22 @@ end
 function ReederHome:onClose()
     UIManager:close(self)
     Config._open_stack = {}
+    Config._resume_view = nil
+    Config._native_session = nil
+    -- If KOReader's underlying ReaderUI is currently holding a KO Reeder
+    -- exported RSS article (not a user's real book), close it too so tapping ✕
+    -- on Home cleanly exits to KOReader's homescreen / FileManager.
+    local ok, ReaderUI = pcall(require, "apps/reader/readerui")
+    if ok and ReaderUI and ReaderUI.instance and ReaderUI.instance.document then
+        local f = ReaderUI.instance.document.file
+        if type(f) == "string" and f:match("/koreeder/articles/article_[^/]+%.html$") then
+            UIManager:nextTick(function()
+                if ReaderUI.instance and ReaderUI.instance.onClose then
+                    ReaderUI.instance:onClose()
+                end
+            end)
+        end
+    end
     return true
 end
 

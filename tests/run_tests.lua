@@ -955,6 +955,30 @@ test("api: streaming gzip decompression via libz FFI", function()
     assertEq(out, '{"ok":true,"msg":"hello koreeder"}', "gunzip restores exact JSON payload")
 end)
 
+test("home: onClose also closes underlying KO Reeder RSS article in ReaderUI, keeps real books", function()
+    local ReederHome = require("koreeder_home")
+    local ReaderUI = require("apps/reader/readerui")
+    local closed_cnt = 0
+
+    -- 1. Underlying doc is a KO Reeder RSS article -> closed cleanly on Home ✕
+    ReaderUI.instance = {
+        document = { file = "/mnt/us/koreader/koreeder/articles/article_1864.html" },
+        onClose = function() closed_cnt = closed_cnt + 1 end,
+    }
+    local home = ReederHome:new{ state = Store.load() }
+    home:onClose()
+    assertEq(closed_cnt, 1, "Home ✕ closes underlying KO Reeder RSS article")
+
+    -- 2. Underlying doc is a real book -> kept open on Home ✕
+    ReaderUI.instance = {
+        document = { file = "/mnt/us/documents/my_book.epub" },
+        onClose = function() closed_cnt = closed_cnt + 1 end,
+    }
+    home:onClose()
+    assertEq(closed_cnt, 1, "Home ✕ does NOT close user's real book")
+    ReaderUI.instance = nil
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 
