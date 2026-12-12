@@ -40,3 +40,7 @@ Run both `luajit tests/run_tests.lua` and real KOReader end-to-end verification 
 - [ ] Settings header shows real total local cache (`bodies + index + images`), Clear Imgs button shows accurate `KB`/`M`, and 100% of UI strings have `zh` translations (enforced by `run_tests.lua`)
 - [ ] Bottom SVG icon bar stays strictly pinned at bottom in empty (0 folders / 0 entries) and populated states
 - [ ] `crash.log` contains zero `koreeder` `ERROR`, `WARN`, `mupdf (7)`, or Lua `traceback` entries
+
+## Backlog (Optional Ideas)
+- [ ] Optional setting `row_swipe_actions` (default off): swipe left on an article row to archive/skip, swipe right to toggle star (for hardware-key users who don't use horizontal swipe paging)
+
