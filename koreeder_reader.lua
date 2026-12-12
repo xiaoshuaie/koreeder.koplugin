@@ -1089,6 +1089,47 @@ function ArticleReader:sharePlainText()
     })
 end
 
+function ArticleReader:showShareMenu()
+    local entry = self:_currentEntry()
+    if not entry then return end
+    local w = Screen:getWidth()
+    local dlg
+    dlg = ButtonDialog:new{
+        title = T("Share"),
+        buttons = {
+            {
+                {
+                    text = T("Plain Text (No URL)"),
+                    callback = function()
+                        UIManager:close(dlg)
+                        self:sharePlainText()
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Original URL (QR)"),
+                    enabled = entry.url ~= nil and entry.url ~= "",
+                    callback = function()
+                        UIManager:close(dlg)
+                        UIManager:show(QRMessage:new{
+                            text = entry.url,
+                            width = math.floor(w * 0.75),
+                        })
+                    end,
+                },
+            },
+            {
+                {
+                    text = T("Cancel"),
+                    callback = function() UIManager:close(dlg) end,
+                },
+            },
+        },
+    }
+    UIManager:show(dlg)
+end
+
 function ArticleReader:showArticleMenu()
     local entry = self:_currentEntry()
     if not entry then return end
@@ -1143,23 +1184,10 @@ function ArticleReader:showArticleMenu()
                     end,
                 },
                 {
-                    text = T("QR Link"),
-                    enabled = entry.url ~= nil and entry.url ~= "",
+                    text = T("Share"),
                     callback = function()
                         UIManager:close(dialog)
-                        UIManager:show(QRMessage:new{
-                            text = entry.url,
-                            width = math.floor(w * 0.75),
-                        })
-                    end,
-                },
-            },
-            {
-                {
-                    text = T("Share Plain Text"),
-                    callback = function()
-                        UIManager:close(dialog)
-                        self:sharePlainText()
+                        self:showShareMenu()
                     end,
                 },
             },
