@@ -1084,6 +1084,33 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     assertEq(#filtered, 1, "FeedList filters by effective cat:* category")
     assertEq(filtered[1].id, 1, "FeedList returns the AI 前沿 tagged entry")
 
+    -- Hierarchical 2-level sub-categories ("cat:论文精读/LLM与Agent")
+    local p1 = { id = 11, feed_id = 74, category_title = "AI&大数据", tags = { "cat:论文精读/LLM与Agent", "koreeder:paper" }, status = "unread" }
+    local p2 = { id = 12, feed_id = 74, category_title = "AI&大数据", tags = { "cat:论文精读/红蓝与AI安全", "koreeder:paper" }, status = "unread" }
+    local top1, sub1 = Store.getCategoryParts(p1)
+    assertEq(top1, "论文精读", "getCategoryParts extracts top category")
+    assertEq(sub1, "LLM与Agent", "getCategoryParts extracts sub category")
+    assertEq(Store.matchesCategoryFilter(p1, "论文精读"), true, "top-level filter matches sub-category entry")
+    assertEq(Store.matchesCategoryFilter(p1, "论文精读/LLM与Agent"), true, "exact sub-category filter matches")
+    assertEq(Store.matchesCategoryFilter(p1, "论文精读/红蓝与AI安全"), false, "different sub-category does not match")
+
+    local st2 = { entries = { p1, p2 }, feeds = {} }
+    home.state = st2
+    local _, _, _, folders2 = home:_computeStats()
+    assertEq(#folders2, 1, "Home collapses sub-categories into 1 top-level 论文精读 folder")
+    assertEq(folders2[1].title, "论文精读", "top-level folder title is 论文精读")
+    assertEq(folders2[1].unread, 2, "top-level folder sums unread across sub-categories")
+    assertEq(#folders2[1].subfolders, 2, "top-level folder tracks 2 sub-categories")
+
+    local list_sub = FeedList:new{
+        state = st2,
+        filter_mode = "category",
+        filter_category_title = "论文精读/LLM与Agent",
+        unread_only = true,
+    }
+    assertEq(#list_sub:_getFilteredEntries(), 1, "FeedList filters by exact 2-level sub-category")
+    assertEq(list_sub:_getFilteredEntries()[1].id, 11, "FeedList returns matching sub-category paper")
+
     -- onExit / onShowHomescreen must close any buried KO Reeder stack without blocking exit
     local Config = require("koreeder_config")
     local KOReeder = require("main")

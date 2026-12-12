@@ -175,6 +175,7 @@ function ReederHome:_computeStats()
     local all_total = #(self.state.entries or {})
     local cat_unread = {}
     local cat_set = {}
+    local sub_unread = {} -- sub_unread[top][sub] = count
 
     for _, f in ipairs(self.state.feeds or {}) do
         local cat = (f.category and f.category ~= "") and f.category or "Uncategorized"
@@ -187,18 +188,37 @@ function ReederHome:_computeStats()
         end
         if e.status ~= "read" then
             unread_total = unread_total + 1
-            local cat = Store.getEffectiveCategory(e)
-            cat_set[cat] = true
-            cat_unread[cat] = (cat_unread[cat] or 0) + 1
+            local top, sub = Store.getCategoryParts(e)
+            cat_set[top] = true
+            cat_unread[top] = (cat_unread[top] or 0) + 1
+            if sub then
+                sub_unread[top] = sub_unread[top] or {}
+                sub_unread[top][sub] = (sub_unread[top][sub] or 0) + 1
+            end
         end
     end
 
     local folders = {}
     local non_empty = {}
     for cat, _ in pairs(cat_set) do
+        local subs = nil
+        if sub_unread[cat] then
+            subs = {}
+            for stitle, scnt in pairs(sub_unread[cat]) do
+                table.insert(subs, {
+                    title = stitle,
+                    full = cat .. "/" .. stitle,
+                    unread = scnt,
+                })
+            end
+            table.sort(subs, function(a, b)
+                return a.title:lower() < b.title:lower()
+            end)
+        end
         local item = {
             title = cat,
             unread = cat_unread[cat] or 0,
+            subfolders = subs,
         }
         table.insert(folders, item)
         if item.unread > 0 then
@@ -372,12 +392,20 @@ function ReederHome:_refreshView()
         local end_idx = math.min(#folders, start_idx + self.folders_per_page - 1)
         for i = start_idx, end_idx do
             local folder = folders[i]
+            local label = folder.title
+            if folder.subfolders and #folder.subfolders > 0 then
+                label = label .. " ▸"
+            end
             addRow{
-                label = folder.title,
+                label = label,
                 count = folder.unread,
                 bold  = false,
                 on_tap = function()
-                    self:openList("category", { category_title = folder.title })
+                    if folder.subfolders and #folder.subfolders > 0 then
+                        self:showSubfolderPicker(folder)
+                    else
+                        self:openList("category", { category_title = folder.title })
+                    end
                 end,
                 on_hold = function()
                     self:showFolderActions(folder.title)
@@ -444,6 +472,43 @@ function ReederHome:openList(mode, opts)
     UIManager:show(list_view)
 end
 
+function ReederHome:showSubfolderPicker(folder)
+    local buttons = {
+        {
+            {
+                text = string.format("%s (%d)", T("All"), folder.unread or 0),
+                callback = function()
+                    UIManager:close(self._sub_dialog)
+                    self:openList("category", { category_title = folder.title })
+                end,
+            },
+        },
+    }
+    for _, sf in ipairs(folder.subfolders or {}) do
+        local full_cat = sf.full
+        table.insert(buttons, {
+            {
+                text = string.format("%s (%d)", sf.title, sf.unread or 0),
+                callback = function()
+                    UIManager:close(self._sub_dialog)
+                    self:openList("category", { category_title = full_cat })
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        {
+            text = T("Cancel"),
+            callback = function() UIManager:close(self._sub_dialog) end,
+        },
+    })
+    self._sub_dialog = ButtonDialog:new{
+        title = folder.title,
+        buttons = buttons,
+    }
+    UIManager:show(self._sub_dialog)
+end
+
 function ReederHome:showFolderActions(category_title)
     local dialog
     dialog = ButtonDialog:new{
@@ -481,8 +546,7 @@ end
 function ReederHome:markFolderRead(category_title)
     local ids = {}
     for _, e in ipairs(self.state.entries or {}) do
-        local cat = Store.getEffectiveCategory(e)
-        if cat == category_title and e.status ~= "read" then
+        if Store.matchesCategoryFilter(e, category_title) and e.status ~= "read" then
             table.insert(ids, e.id)
         end
     end
@@ -503,7 +567,7 @@ function ReederHome:showFeedPicker(category_title)
         local unread_cnt = 0
         for _, e in ipairs(self.state.entries or {}) do
             if e.feed_id == f.id and e.status ~= "read" then
-                if not category_title or Store.getEffectiveCategory(e) == category_title then
+                if not category_title or Store.matchesCategoryFilter(e, category_title) then
                     unread_cnt = unread_cnt + 1
                 end
             end

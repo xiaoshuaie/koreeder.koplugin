@@ -236,8 +236,7 @@ function FeedList:_getFilteredEntries()
         if self.filter_mode == "starred" then
             match_scope = (e.starred == true)
         elseif self.filter_mode == "category" then
-            local cat = Store.getEffectiveCategory(e)
-            match_scope = (cat == self.filter_category_title)
+            match_scope = Store.matchesCategoryFilter(e, self.filter_category_title)
         elseif self.filter_mode == "feed" then
             match_scope = (e.feed_id == self.filter_feed_id)
         end
@@ -264,7 +263,8 @@ function FeedList:_getTitle()
     elseif self.filter_mode == "all" then
         return self.unread_only and T("Unread") or T("All")
     elseif self.filter_mode == "category" then
-        return self.filter_category_title or T("Folder")
+        local title = self.filter_category_title or T("Folder")
+        return (title:gsub("/", " · "))
     elseif self.filter_mode == "feed" then
         return self.filter_feed_title or T("Feed")
     end

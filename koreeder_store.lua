@@ -213,6 +213,26 @@ function Store.getEffectiveCategory(entry)
     return "Uncategorized"
 end
 
+-- Split hierarchical "Top/Sub" categories (e.g. "论文精读/LLM与Agent") into
+-- (top_category, sub_category_or_nil).
+function Store.getCategoryParts(entry)
+    local full = Store.getEffectiveCategory(entry)
+    local top, sub = full:match("^([^/]+)/(.+)$")
+    if top and sub and top ~= "" and sub ~= "" then
+        return top, sub
+    end
+    return full, nil
+end
+
+-- Match an entry against either a full "Top/Sub" filter or a top-level "Top" filter.
+function Store.matchesCategoryFilter(entry, filter_cat)
+    if not filter_cat or filter_cat == "" then return true end
+    local full = Store.getEffectiveCategory(entry)
+    if full == filter_cat then return true end
+    local top = Store.getCategoryParts(entry)
+    return top == filter_cat
+end
+
 local function ensureTag(tags, tag)
     local out = {}
     local found = false
