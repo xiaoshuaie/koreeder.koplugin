@@ -17,10 +17,63 @@ local LAN_TIMEOUT_SEC = 3
 local GZIP_CHUNK_SIZE = 65536           -- 64 KB reusable C inflate buffer
 local GZIP_MAX_OUTPUT = 16 * 1024 * 1024 -- 16 MB hard cap (guards 512MB e-ink RAM)
 
--- Optional streaming gzip decompression via LuaJIT FFI + KOReader's bundled libz.
--- If FFI/libz is unavailable, Accept-Encoding: gzip is omitted and plain JSON is used.
+-- Optional streaming gzip decompression via LuaJIT FFI + libz.
+-- Actively self-tested at load time: if symbols or ABI differ on any platform,
+-- _libz stays nil, Accept-Encoding: gzip is omitted, and plain JSON is used.
 local _ok_ffi, _ffi = pcall(require, "ffi")
 local _libz = nil
+
+local function _rawGunzip(lib, data)
+    if not lib or not data or #data < 2 then return nil, "zlib unavailable" end
+    if data:byte(1) ~= 0x1f or data:byte(2) ~= 0x8b then
+        return data, nil
+    end
+    local strm = _ffi.new("ko_z_stream")
+    -- 16 + 15 = 31: enable gzip header decoding with max window bits
+    local rc = lib.inflateInit2_(strm, 31, lib.zlibVersion(), _ffi.sizeof("ko_z_stream"))
+    if rc ~= 0 then
+        return nil, "inflateInit2 failed: " .. tostring(rc)
+    end
+
+    local out_buf = _ffi.new("unsigned char[?]", GZIP_CHUNK_SIZE)
+    local chunks = {}
+    local total_out = 0
+    strm.next_in = _ffi.cast("const unsigned char *", data)
+    strm.avail_in = #data
+
+    local Z_STREAM_END = 1
+    local Z_OK = 0
+    local err_msg = nil
+    while true do
+        strm.next_out = out_buf
+        strm.avail_out = GZIP_CHUNK_SIZE
+        rc = lib.inflate(strm, 0)
+        local produced = GZIP_CHUNK_SIZE - tonumber(strm.avail_out)
+        if produced > 0 then
+            total_out = total_out + produced
+            if total_out > GZIP_MAX_OUTPUT then
+                err_msg = "gzip output exceeded safety cap"
+                break
+            end
+            table.insert(chunks, _ffi.string(out_buf, produced))
+        end
+        if rc == Z_STREAM_END then
+            break
+        elseif rc ~= Z_OK then
+            err_msg = "inflate failed: " .. tostring(rc)
+            break
+        end
+        if tonumber(strm.avail_in) == 0 and produced == 0 then
+            break
+        end
+    end
+    lib.inflateEnd(strm)
+    if err_msg then
+        return nil, err_msg
+    end
+    return table.concat(chunks), nil
+end
+
 if _ok_ffi and _ffi then
     local ok_def = pcall(_ffi.cdef, [[
         typedef struct ko_z_stream_s {
@@ -45,12 +98,21 @@ if _ok_ffi and _ffi then
         const char *zlibVersion(void);
     ]])
     if ok_def then
-        local ok_l, lib = pcall(function()
-            if _ffi.loadlib then return _ffi.loadlib("z", 1) end
-            return _ffi.load("z")
-        end)
-        if ok_l and lib then
-            _libz = lib
+        local self_test_gz = "\31\139\8\0\0\0\0\0\2\255\171\86\202\207\86\178\42\41\42\77\213\81\202\45\78\87\178\82\202\72\205\201\201\87\200\206\47\74\77\77\73\45\82\170\5\0\234\128\51\181\34\0\0\0"
+        local loaders = {}
+        if _ffi.loadlib then
+            table.insert(loaders, function() return _ffi.loadlib("z", 1) end)
+        end
+        table.insert(loaders, function() return _ffi.load("z") end)
+        for _, loader in ipairs(loaders) do
+            local ok_l, lib = pcall(loader)
+            if ok_l and lib then
+                local ok_t, out = pcall(_rawGunzip, lib, self_test_gz)
+                if ok_t and out == '{"ok":true,"msg":"hello koreeder"}' then
+                    _libz = lib
+                    break
+                end
+            end
         end
     end
 end
@@ -60,55 +122,12 @@ function API.hasGzipSupport()
 end
 
 function API.gunzip(data)
-    if not _libz or not data or #data < 2 then return nil, "zlib unavailable" end
-    -- Verify gzip magic bytes (0x1f 0x8b)
-    if data:byte(1) ~= 0x1f or data:byte(2) ~= 0x8b then
-        return data, nil
+    if not _libz then return nil, "zlib unavailable" end
+    local ok, out, err = pcall(_rawGunzip, _libz, data)
+    if not ok then
+        return nil, tostring(out)
     end
-    local strm = _ffi.new("ko_z_stream")
-    -- 16 + 15 = 31: enable gzip header decoding with max window bits
-    local rc = _libz.inflateInit2_(strm, 31, _libz.zlibVersion(), _ffi.sizeof("ko_z_stream"))
-    if rc ~= 0 then
-        return nil, "inflateInit2 failed: " .. tostring(rc)
-    end
-
-    local out_buf = _ffi.new("unsigned char[?]", GZIP_CHUNK_SIZE)
-    local chunks = {}
-    local total_out = 0
-    strm.next_in = _ffi.cast("const unsigned char *", data)
-    strm.avail_in = #data
-
-    local Z_STREAM_END = 1
-    local Z_OK = 0
-    local err_msg = nil
-    while true do
-        strm.next_out = out_buf
-        strm.avail_out = GZIP_CHUNK_SIZE
-        rc = _libz.inflate(strm, 0)
-        local produced = GZIP_CHUNK_SIZE - tonumber(strm.avail_out)
-        if produced > 0 then
-            total_out = total_out + produced
-            if total_out > GZIP_MAX_OUTPUT then
-                err_msg = "gzip output exceeded safety cap"
-                break
-            end
-            table.insert(chunks, _ffi.string(out_buf, produced))
-        end
-        if rc == Z_STREAM_END then
-            break
-        elseif rc ~= Z_OK then
-            err_msg = "inflate failed: " .. tostring(rc)
-            break
-        end
-        if tonumber(strm.avail_in) == 0 and produced == 0 then
-            break
-        end
-    end
-    _libz.inflateEnd(strm)
-    if err_msg then
-        return nil, err_msg
-    end
-    return table.concat(chunks), nil
+    return out, err
 end
 
 local function isPrivateLanUrl(url)
