@@ -920,6 +920,23 @@ test("bilingual: CSS modes (both/zh/en) and live toggle in native reader", funct
     assertEq(Config.load().bilingual_mode, "digest", "en -> digest")
     assertEq(plugin:onKOReederToggleBilingual(), true, "toggle 4 returns true")
     assertEq(Config.load().bilingual_mode, "both", "digest -> both")
+
+    -- Sanitizer-proof applyDisplayMode tests (no class/data-* attributes required!)
+    local sample = "<aside><h2>提炼导读 · SCQA 工程导读</h2><p>核心结论</p></aside><hr/><p>Cloudflare mitigates massive DDoS attacks at the edge.</p><p>Cloudflare 在边缘节点缓解大规模 DDoS 攻击。</p>"
+    assertTrue(ArticleReader.hasDigest(sample), "detects <aside> digest")
+    local m_digest = ArticleReader.applyDisplayMode(sample, "digest")
+    assertTrue(m_digest:find("提炼导读", 1, true) ~= nil, "digest mode keeps digest")
+    assertTrue(m_digest:find("Cloudflare mitigates", 1, true) == nil, "digest mode omits body")
+    local m_zh = ArticleReader.applyDisplayMode(sample, "zh")
+    assertTrue(m_zh:find("缓解大规模", 1, true) ~= nil, "zh mode keeps Chinese")
+    assertTrue(m_zh:find("Cloudflare mitigates", 1, true) == nil, "zh mode strips English")
+    assertTrue(m_zh:find("提炼导读", 1, true) == nil, "zh mode strips digest")
+    local m_en = ArticleReader.applyDisplayMode(sample, "en")
+    assertTrue(m_en:find("Cloudflare mitigates", 1, true) ~= nil, "en mode keeps English")
+    assertTrue(m_en:find("缓解大规模", 1, true) == nil, "en mode strips Chinese")
+    local m_both = ArticleReader.applyDisplayMode(sample, "both")
+    assertTrue(m_both:find('class="ko-zh"', 1, true) ~= nil, "both mode tags Chinese with ko-zh for styling")
+    assertTrue(m_both:find("Cloudflare mitigates", 1, true) ~= nil, "both mode keeps English")
 end)
 
 -- Cleanup temp dir

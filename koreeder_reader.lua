@@ -76,13 +76,15 @@ local function escapeHtml(s)
 end
 
 local function buildHtml(entry, cfg)
-    local body = Store.getEntryContent(entry)
+    local raw_body = Store.getEntryContent(entry)
+    local has_digest = ArticleReader.hasDigest(raw_body)
+    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode)
     if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
         body = body:gsub("<figure.-</figure>", "")
     else
-        local is_online = NetworkMgr:isOnline()
+        local is_online = NetworkMgr:isOnline() and (cfg.bilingual_mode ~= "digest" or not has_digest)
         body = ImgCache.prepareHtml(body, cfg, {
             allow_network = is_online,
             max_images = 16,
@@ -220,9 +222,98 @@ function ArticleReader.nextBilingualMode(mode)
     return nextBilingualMode(mode)
 end
 
+local function countLangChars(s)
+    local plain = (s or ""):gsub("<[^>]+>", "")
+    local latin = 0
+    for _ in plain:gmatch("[A-Za-z]") do latin = latin + 1 end
+    local cjk = 0
+    for _ in plain:gmatch("[\228-\233][\128-\191][\128-\191]") do cjk = cjk + 1 end
+    return cjk, latin
+end
+
+local function isMostlyEnglish(s)
+    local cjk, latin = countLangChars(s)
+    return latin >= 12 and (cjk * 4) < latin
+end
+
+local function isMostlyChinese(s)
+    local cjk, latin = countLangChars(s)
+    return cjk >= 4 and (cjk * 3) >= latin
+end
+
+-- Extract optional digest block (<aside>提炼导读...</aside> or <section class="ko-digest">...)
+-- and transform interleaved English/Chinese paragraphs cleanly according to mode.
+-- Works even after Miniflux's HTML sanitizer strips class/data-* attributes!
+function ArticleReader.extractDigest(html)
+    if not html or html == "" then return nil, html or "" end
+    -- 1. <aside>...提炼导读...</aside><hr/>
+    local aside, rest = html:match("^%s*(<aside>.-提炼导读.-</aside>)%s*<hr%s*/?>%s*(.*)$")
+    if aside then return aside, rest end
+    aside, rest = html:match("^%s*(<aside>.-提炼导读.-</aside>)%s*(.*)$")
+    if aside then return aside, rest end
+    -- 2. Legacy <section class="ko-digest">...</section>
+    local sec, rest2 = html:match('^%s*(<section[^>]-ko%-digest[^>]*>.-</section>)%s*(.*)$')
+    if sec then return sec, rest2 end
+    -- 3. Sanitized legacy digest without wrapper ("提炼导读 · ...</ul>" followed by body)
+    if html:match("^%s*提炼导读%s*·") then
+        -- Find end of digest: last </ul> before body starts after "金句与行动启发" / "落地参考" / "风险点" / "影响边界"
+        local d_end = nil
+        for _, marker in ipairs({ "金句与行动启发", "落地参考与边界", "风险点与观察指标", "影响边界与局限" }) do
+            local mpos = html:find(marker, 1, true)
+            if mpos then
+                local _, uend = html:find("</ul>", mpos, true)
+                if uend then
+                    d_end = uend
+                    break
+                end
+            end
+        end
+        if d_end then
+            local raw_d = html:sub(1, d_end)
+            local raw_b = html:sub(d_end + 1)
+            raw_d = raw_d:gsub("^(%s*提炼导读%s*·[^<]+)", "<h2>%1</h2>", 1)
+            return "<aside>" .. raw_d .. "</aside>", raw_b
+        end
+    end
+    return nil, html
+end
+
 function ArticleReader.hasDigest(html)
-    if not html or html == "" then return false end
-    return html:find("ko-digest", 1, true) ~= nil
+    local d = ArticleReader.extractDigest(html)
+    return d ~= nil
+end
+
+function ArticleReader.applyDisplayMode(html, mode)
+    if not html or html == "" then return "" end
+    mode = mode or "both"
+    local digest, body = ArticleReader.extractDigest(html)
+
+    if mode == "digest" then
+        if digest then
+            return '<div class="ko-digest-only">' .. digest .. "</div>"
+        end
+        -- Short article without digest: fall back to full body
+        mode = "both"
+    end
+
+    -- Transform consecutive bilingual <p>EN</p><p>ZH</p> (or <h2>/<h3>/<blockquote>) pairs
+    for _, tag in ipairs({ "p", "h2", "h3", "h4", "blockquote" }) do
+        local pat = "(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)%s*(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)"
+        body = body:gsub(pat, function(full1, attr1, in1, full2, attr2, in2)
+            if isMostlyEnglish(in1) and isMostlyChinese(in2) then
+                if mode == "zh" then
+                    return "<" .. tag .. attr2 .. ">" .. in2 .. "</" .. tag .. ">"
+                elseif mode == "en" then
+                    return full1
+                else
+                    return "<" .. tag .. attr1 .. ' class="ko-en">' .. in1 .. "</" .. tag .. ">"
+                        .. "<" .. tag .. attr2 .. ' class="ko-zh">' .. in2 .. "</" .. tag .. ">"
+                end
+            end
+            return full1 .. "\n" .. full2
+        end)
+    end
+    return body
 end
 
 function ArticleReader.bilingualCss(mode, has_digest)
@@ -1015,14 +1106,17 @@ function ArticleReader.exportEntryToHtml(entry, cfg)
     lfs.mkdir(articles_dir)
     pcall(pruneExportedArticles, articles_dir, 30)
 
-    local body = Store.getEntryContent(entry)
+    local raw_body = Store.getEntryContent(entry)
+    local has_digest = ArticleReader.hasDigest(raw_body)
+    local body = ArticleReader.applyDisplayMode(raw_body, cfg.bilingual_mode)
     if not cfg.show_images then
         body = body:gsub("<img[^>]*>", "")
         body = body:gsub("<picture.-</picture>", "")
         body = body:gsub("<figure.-</figure>", "")
     else
+        local is_online = NetworkMgr:isOnline() and (cfg.bilingual_mode ~= "digest" or not has_digest)
         body = ImgCache.prepareHtml(body, cfg, {
-            allow_network = NetworkMgr:isOnline(),
+            allow_network = is_online,
             max_images = 16,
             active_base_url = API.last_active_url,
         })
