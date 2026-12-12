@@ -972,15 +972,21 @@ test("home: onClose also closes underlying KO Reeder RSS article in ReaderUI, ke
     local ReederHome = require("koreeder_home")
     local ReaderUI = require("apps/reader/readerui")
     local closed_cnt = 0
+    local fm_shown = 0
+    package.loaded["apps/filemanager/filemanager"] = {
+        instance = nil,
+        showFiles = function() fm_shown = fm_shown + 1 end,
+    }
 
-    -- 1. Underlying doc is a KO Reeder RSS article -> closed cleanly on Home ✕
+    -- 1. Underlying doc is a KO Reeder RSS article -> closed cleanly AND FileManager shown
     ReaderUI.instance = {
-        document = { file = "/mnt/us/koreader/koreeder/articles/article_1864.html" },
+        document = { file = "./koreeder/articles/article_1864.html" },
         onClose = function() closed_cnt = closed_cnt + 1 end,
     }
     local home = ReederHome:new{ state = Store.load() }
     home:onClose()
     assertEq(closed_cnt, 1, "Home ✕ closes underlying KO Reeder RSS article")
+    assertEq(fm_shown, 1, "Home ✕ opens FileManager/Homescreen so UIManager stack is never empty")
 
     -- 2. Underlying doc is a real book -> kept open on Home ✕
     ReaderUI.instance = {
@@ -989,7 +995,9 @@ test("home: onClose also closes underlying KO Reeder RSS article in ReaderUI, ke
     }
     home:onClose()
     assertEq(closed_cnt, 1, "Home ✕ does NOT close user's real book")
+    assertEq(fm_shown, 1, "Home ✕ does NOT force FileManager over real book")
     ReaderUI.instance = nil
+    package.loaded["apps/filemanager/filemanager"] = nil
 end)
 
 -- Cleanup temp dir

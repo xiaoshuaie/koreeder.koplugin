@@ -724,15 +724,21 @@ function ReederHome:onClose()
     Config._resume_view = nil
     Config._native_session = nil
     -- If KOReader's underlying ReaderUI is currently holding a KO Reeder
-    -- exported RSS article (not a user's real book), close it too so tapping ✕
-    -- on Home cleanly exits to KOReader's homescreen / FileManager.
+    -- exported RSS article (not a user's real book), close it AND ensure
+    -- FileManager / Homescreen is shown so UIManager never exits on an empty stack.
     local ok, ReaderUI = pcall(require, "apps/reader/readerui")
     if ok and ReaderUI and ReaderUI.instance and ReaderUI.instance.document then
         local f = ReaderUI.instance.document.file
-        if type(f) == "string" and f:match("/koreeder/articles/article_[^/]+%.html$") then
+        if type(f) == "string" and f:match("koreeder/articles/article_[^/]+%.html$") then
             UIManager:nextTick(function()
-                if ReaderUI.instance and ReaderUI.instance.onClose then
-                    ReaderUI.instance:onClose()
+                if ReaderUI.instance then
+                    if ReaderUI.instance.onClose then
+                        ReaderUI.instance:onClose()
+                    end
+                    local ok_fm, FileManager = pcall(require, "apps/filemanager/filemanager")
+                    if ok_fm and FileManager and not FileManager.instance and FileManager.showFiles then
+                        FileManager:showFiles()
+                    end
                 end
             end)
         end
