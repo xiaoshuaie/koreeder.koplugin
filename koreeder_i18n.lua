@@ -116,6 +116,7 @@ local ZH = {
     ["ZH"]                 = "中文",
     ["EN"]                 = "原文",
     ["Sum"]                = "导读",
+    ["Full Text"]          = "全文",
 
     -- Settings
     ["Settings"]           = "设置",

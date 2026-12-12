@@ -283,6 +283,20 @@ function ArticleReader.hasDigest(html)
     return d ~= nil
 end
 
+function ArticleReader.hasBilingual(html)
+    if not html or html == "" then return false end
+    local _, body = ArticleReader.extractDigest(html)
+    for _, tag in ipairs({ "p", "h2", "h3", "h4", "blockquote" }) do
+        local pat = "<" .. tag .. "[^>]*>(.-)</" .. tag .. ">%s*<" .. tag .. "[^>]*>(.-)</" .. tag .. ">"
+        for in1, in2 in body:gmatch(pat) do
+            if isMostlyEnglish(in1) and isMostlyChinese(in2) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function ArticleReader.applyDisplayMode(html, mode)
     if not html or html == "" then return "" end
     mode = mode or "both"
@@ -602,7 +616,79 @@ function ArticleReader:_buildLayout(restore_ratio)
 
     local sep_h = Screen:scaleBySize(1)
     local footer_h = footer_buttons:getSize().h + Screen:scaleBySize(10)
-    local html_h = h - title_bar:getHeight() - footer_h - sep_h - pad
+
+    -- Smart auto-showing mode tab bar right below TitleBar:
+    -- only shown when the article actually has bilingual content or a digest.
+    local raw_body = Store.getEntryContent(entry)
+    local has_bilingual = ArticleReader.hasBilingual(raw_body)
+    local has_digest = ArticleReader.hasDigest(raw_body)
+    local mode_tabs = nil
+    if has_bilingual and has_digest then
+        mode_tabs = {
+            { mode = "both",   label = T("Both") },
+            { mode = "zh",     label = T("ZH") },
+            { mode = "en",     label = T("EN") },
+            { mode = "digest", label = T("Sum") },
+        }
+    elseif has_bilingual then
+        mode_tabs = {
+            { mode = "both", label = T("Both") },
+            { mode = "zh",   label = T("ZH") },
+            { mode = "en",   label = T("EN") },
+        }
+    elseif has_digest then
+        mode_tabs = {
+            { mode = "both",   label = T("Full Text") },
+            { mode = "digest", label = T("Sum") },
+        }
+    end
+
+    local mode_bar = nil
+    local mode_bar_h = 0
+    if mode_tabs then
+        local cur_mode = self.cfg.bilingual_mode or "both"
+        if (not has_bilingual) and (cur_mode == "zh" or cur_mode == "en") then
+            cur_mode = "both"
+        elseif (not has_digest) and cur_mode == "digest" then
+            cur_mode = "both"
+        end
+        local tab_row = HorizontalGroup:new{ align = "center" }
+        local n_tabs = #mode_tabs
+        local tab_w = math.floor(w / n_tabs)
+        for i, tb in ipairs(mode_tabs) do
+            local is_active = (cur_mode == tb.mode)
+            local this_w = (i == n_tabs) and (w - tab_w * (n_tabs - 1)) or tab_w
+            local target_mode = tb.mode
+            table.insert(tab_row, Button:new{
+                text = (is_active and "● " or "") .. tb.label,
+                text_font_size = 16,
+                text_font_bold = is_active,
+                width = this_w,
+                bordersize = 0,
+                padding_v = Screen:scaleBySize(4),
+                callback = function()
+                    if (self.cfg.bilingual_mode or "both") == target_mode then return end
+                    local ratio = (target_mode == "digest" or cur_mode == "digest") and 0 or self:_currentScrollRatio()
+                    self.cfg = Config.set("bilingual_mode", target_mode)
+                    self:_buildLayout(ratio)
+                    UIManager:setDirty(self, "full")
+                end,
+            })
+        end
+        mode_bar = VerticalGroup:new{
+            align = "center",
+            tab_row,
+            LineWidget:new{
+                dimen = Geom:new{ w = w, h = sep_h },
+                background = Blitbuffer.COLOR_GRAY_E,
+            },
+        }
+        mode_bar_h = mode_bar:getSize().h
+    end
+    self.mode_bar = mode_bar
+    self.mode_tabs = mode_tabs
+
+    local html_h = h - title_bar:getHeight() - mode_bar_h - footer_h - sep_h - pad
 
     local rendered_html = buildHtml(entry, self.cfg)
     self.html_widget = ScrollHtmlWidget:new{
@@ -697,6 +783,32 @@ function ArticleReader:_buildLayout(restore_ratio)
         pcall(self.html_widget.scrollToRatio, self.html_widget, restore_ratio)
     end
 
+    local page_col = VerticalGroup:new{
+        align = "center",
+        title_bar,
+    }
+    if mode_bar then
+        table.insert(page_col, mode_bar)
+    end
+    table.insert(page_col, FrameContainer:new{
+        bordersize = 0,
+        padding_left = pad,
+        padding_right = pad,
+        padding_top = math.floor(pad / 2),
+        padding_bottom = math.floor(pad / 2),
+        self.html_widget,
+    })
+    table.insert(page_col, LineWidget:new{
+        dimen = Geom:new{ w = w, h = sep_h },
+        background = Blitbuffer.COLOR_GRAY,
+    })
+    table.insert(page_col, FrameContainer:new{
+        bordersize = 0,
+        padding_top = Screen:scaleBySize(4),
+        padding_bottom = Screen:scaleBySize(4),
+        footer_buttons,
+    })
+
     self[1] = FrameContainer:new{
         width = w,
         height = h,
@@ -704,28 +816,7 @@ function ArticleReader:_buildLayout(restore_ratio)
         margin = 0,
         bordersize = 0,
         background = Blitbuffer.COLOR_WHITE,
-        VerticalGroup:new{
-            align = "center",
-            title_bar,
-            FrameContainer:new{
-                bordersize = 0,
-                padding_left = pad,
-                padding_right = pad,
-                padding_top = math.floor(pad / 2),
-                padding_bottom = math.floor(pad / 2),
-                self.html_widget,
-            },
-            LineWidget:new{
-                dimen = Geom:new{ w = w, h = sep_h },
-                background = Blitbuffer.COLOR_GRAY,
-            },
-            FrameContainer:new{
-                bordersize = 0,
-                padding_top = Screen:scaleBySize(4),
-                padding_bottom = Screen:scaleBySize(4),
-                footer_buttons,
-            },
-        },
+        page_col,
     }
 end
 

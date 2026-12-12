@@ -964,6 +964,21 @@ test("bilingual: CSS modes (both/zh/en/digest), Page-1 digest lead, and safe rel
     local m_both = ArticleReader.applyDisplayMode(sample, "both")
     assertTrue(m_both:find('class="ko-zh"', 1, true) ~= nil, "both mode tags Chinese with ko-zh for styling")
     assertTrue(m_both:find("Cloudflare mitigates", 1, true) ~= nil, "both mode keeps English")
+
+    -- Smart auto-showing mode tab bar below TitleBar
+    assertEq(ArticleReader.hasBilingual("<p>这是一篇纯中文短文，没有英文对照。</p>"), false, "plain ZH is not bilingual")
+    assertEq(ArticleReader.hasBilingual(sample), true, "interleaved EN/ZH detected as bilingual")
+
+    local plain_entry = { id = 9901, title = "纯中文", content = "<p>这是一篇纯中文短文。</p>", status = "read" }
+    local bi_entry    = { id = 9902, title = "双语",   content = "<p>Cloudflare mitigates massive DDoS attacks at the edge.</p><p>Cloudflare 在边缘节点缓解大规模 DDoS 攻击。</p>", status = "read" }
+    local full_entry  = { id = 9903, title = "全套",   content = sample, status = "read" }
+
+    local r_plain = ArticleReader:new{ entries = { plain_entry }, index = 1, state = state }
+    assertEq(r_plain.mode_tabs, nil, "plain single-language article hides mode bar completely")
+    local r_bi = ArticleReader:new{ entries = { bi_entry }, index = 1, state = state }
+    assertEq(#(r_bi.mode_tabs or {}), 3, "bilingual-only article shows 3 tabs (双语/中文/原文)")
+    local r_full = ArticleReader:new{ entries = { full_entry }, index = 1, state = state }
+    assertEq(#(r_full.mode_tabs or {}), 4, "bilingual+digest article shows 4 tabs (双语/中文/原文/导读)")
 end)
 
 test("api: streaming gzip decompression via libz FFI", function()
