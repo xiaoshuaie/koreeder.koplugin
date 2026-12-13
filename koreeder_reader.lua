@@ -314,19 +314,70 @@ function ArticleReader.hasDigest(html)
     return d ~= nil
 end
 
+local BILINGUAL_TAGS = { p = true, h2 = true, h3 = true, h4 = true, li = true, blockquote = true }
+
+-- Collect leaf bilingual blocks in document order so sliding-window pairing
+-- advances by 1 on non-pairs (e.g. a lone "<p>November 2022</p>" header never
+-- desynchronizes all subsequent EN/ZH pairs!).
+local function scanBilingualBlocks(body)
+    local blocks = {}
+    local pos = 1
+    local len = #body
+    while pos <= len do
+        local s, open_end, tag, attr = body:find("<([%a%d]+)([^>]*)>", pos)
+        if not s then break end
+        local ltag = tag:lower()
+        if BILINGUAL_TAGS[ltag] and not attr:match("/%s*$") then
+            local close_s, close_e = body:find("</" .. tag .. "%s*>", open_end + 1)
+            if not close_s then
+                close_s, close_e = body:find("</" .. ltag .. "%s*>", open_end + 1)
+            end
+            if close_s then
+                local inner = body:sub(open_end + 1, close_s - 1)
+                -- Only collect leaf blocks; if a container (e.g. <blockquote><p>...</p></blockquote>)
+                -- wraps nested blocks, step inside so inner <p> pairs are matched cleanly!
+                if inner:find("<[pPhH][234%s>]", 1) or inner:find("<[lL][iI][%s>]", 1) or inner:find("<[bB][lL][oO][cC][kK][qQ][uU][oO][tT][eE][%s>]", 1) then
+                    pos = open_end + 1
+                else
+                    table.insert(blocks, {
+                        s = s,
+                        e = close_e,
+                        tag = ltag,
+                        attr = attr,
+                        inner = inner,
+                        full = body:sub(s, close_e),
+                    })
+                    pos = close_e + 1
+                end
+            else
+                pos = open_end + 1
+            end
+        else
+            pos = open_end + 1
+        end
+    end
+    return blocks
+end
+
 function ArticleReader.hasBilingual(html)
     if not html or html == "" then return false end
     local _, body = ArticleReader.extractDigest(html)
     body = cleanBrokenHtmlJunk(body)
     local total_p = 0
     for _ in body:gmatch("<p[^>]*>") do total_p = total_p + 1 end
+    local blocks = scanBilingualBlocks(body)
     local pair_count = 0
-    for _, tag in ipairs({ "p", "h2", "h3", "h4", "li", "blockquote" }) do
-        local pat = "<" .. tag .. "[^>]*>(.-)</" .. tag .. ">%s*<" .. tag .. "[^>]*>(.-)</" .. tag .. ">"
-        for in1, in2 in body:gmatch(pat) do
-            if isMostlyEnglish(in1) and isMostlyChinese(in2) then
-                pair_count = pair_count + 1
-            end
+    local i = 1
+    while i < #blocks do
+        local b1, b2 = blocks[i], blocks[i + 1]
+        if b1.tag == b2.tag
+            and body:sub(b1.e + 1, b2.s - 1):match("^%s*$")
+            and isMostlyEnglish(b1.inner)
+            and isMostlyChinese(b2.inner) then
+            pair_count = pair_count + 1
+            i = i + 2
+        else
+            i = i + 1
         end
     end
     -- Require >= 3 EN/ZH pairs on normal-length articles (prevents false positives
@@ -379,22 +430,38 @@ function ArticleReader.applyDisplayMode(html, mode, opts)
         mode = "both"
     end
 
-    -- Transform consecutive bilingual <p>EN</p><p>ZH</p> (or <h2>/<h3>/<blockquote>) pairs
-    for _, tag in ipairs({ "p", "h2", "h3", "h4", "li", "blockquote" }) do
-        local pat = "(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)%s*(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)"
-        body = body:gsub(pat, function(full1, attr1, in1, full2, attr2, in2)
-            if isMostlyEnglish(in1) and isMostlyChinese(in2) then
+    -- Sliding-window transformation of consecutive EN/ZH leaf block pairs
+    -- (advances by 1 on non-pairs so lone date/image <p> never shifts phase)
+    local blocks = scanBilingualBlocks(body)
+    if #blocks >= 2 then
+        local out = {}
+        local cursor = 1
+        local i = 1
+        while i <= #blocks do
+            local b1 = blocks[i]
+            local b2 = blocks[i + 1]
+            if b2
+                and b1.tag == b2.tag
+                and body:sub(b1.e + 1, b2.s - 1):match("^%s*$")
+                and isMostlyEnglish(b1.inner)
+                and isMostlyChinese(b2.inner) then
+                table.insert(out, body:sub(cursor, b1.s - 1))
                 if mode == "zh" then
-                    return "<" .. tag .. attr2 .. ">" .. in2 .. "</" .. tag .. ">"
+                    table.insert(out, "<" .. b2.tag .. b2.attr .. ">" .. b2.inner .. "</" .. b2.tag .. ">")
                 elseif mode == "en" then
-                    return full1
+                    table.insert(out, b1.full)
                 else
-                    return "<" .. tag .. attr1 .. ' class="ko-en">' .. in1 .. "</" .. tag .. ">"
-                        .. "<" .. tag .. attr2 .. ' class="ko-zh">' .. in2 .. "</" .. tag .. ">"
+                    table.insert(out, "<" .. b1.tag .. b1.attr .. ' class="ko-en">' .. b1.inner .. "</" .. b1.tag .. ">")
+                    table.insert(out, "<" .. b2.tag .. b2.attr .. ' class="ko-zh">' .. b2.inner .. "</" .. b2.tag .. ">")
                 end
+                cursor = b2.e + 1
+                i = i + 2
+            else
+                i = i + 1
             end
-            return full1 .. "\n" .. full2
-        end)
+        end
+        table.insert(out, body:sub(cursor))
+        body = table.concat(out)
     end
 
     -- Native Reader (no top tab bar): place executive digest on Page 1 followed

@@ -1130,6 +1130,26 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     assertEq(p:onExit(), false, "onExit returns false so KOReader continues exiting")
     assertEq(#Config._open_stack, 0, "onExit closes all buried KO Reeder windows")
     assertEq(Config._resume_view, nil, "onExit clears resume_view")
+
+    -- Sliding-window bilingual mode: lone untranslated <p>November 2022</p> must NEVER desync pairs
+    local pg_html = table.concat({
+        "<p>November 2022</p>",
+        "<p>In the science fiction books I read as a kid, reading had often been replaced.</p>",
+        "<p>在我小时候读的科幻小说里，阅读往往已被更高效的知识获取方式所取代。</p>",
+        "<p>That sort of thing is unlikely to happen anytime soon in practice.</p>",
+        "<p>这类事情短期内不太可能真正发生。</p>",
+        "<blockquote><p>Reading teaches you how to write clearly and think deeply.</p>",
+        "<p>阅读教会你如何清晰地写作和深入地思考。</p></blockquote>",
+    }, "\n")
+    assertTrue(ArticleReader.hasBilingual(pg_html), "sliding-window detects bilingual after lone date <p>")
+    local zh_only = ArticleReader.applyDisplayMode(pg_html, "zh")
+    assertTrue(zh_only:find("在我小时候读的科幻小说里", 1, true) ~= nil, "zh mode keeps Chinese para")
+    assertTrue(zh_only:find("In the science fiction books", 1, true) == nil, "zh mode strips English para after lone date <p>")
+    assertTrue(zh_only:find("阅读教会你如何清晰地写作", 1, true) ~= nil, "zh mode keeps Chinese blockquote <p>")
+    assertTrue(zh_only:find("Reading teaches you how to write", 1, true) == nil, "zh mode strips English blockquote <p>")
+    local en_only = ArticleReader.applyDisplayMode(pg_html, "en")
+    assertTrue(en_only:find("In the science fiction books", 1, true) ~= nil, "en mode keeps English para")
+    assertTrue(en_only:find("在我小时候读的科幻小说里", 1, true) == nil, "en mode strips Chinese para")
 end)
 
 -- Cleanup temp dir
