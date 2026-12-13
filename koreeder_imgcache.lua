@@ -385,6 +385,195 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on
     return cached_count
 end
 
+-- Active async prefetch session handle so a new sync or plugin exit can cancel cleanly.
+ImgCache._active_prefetch = nil
+
+function ImgCache.cancelPrefetch()
+    local sess = ImgCache._active_prefetch
+    if sess then
+        sess.cancelled = true
+        if sess.task then
+            local ok_ui, UIManager = pcall(require, "ui/uimanager")
+            if ok_ui and UIManager and UIManager.unschedule then
+                pcall(UIManager.unschedule, UIManager, sess.task)
+            end
+            sess.task = nil
+        end
+        if sess.msg then
+            local ok_ui, UIManager = pcall(require, "ui/uimanager")
+            if ok_ui and UIManager and UIManager.close then
+                pcall(UIManager.close, UIManager, sess.msg)
+            end
+            sess.msg = nil
+        end
+        ImgCache._active_prefetch = nil
+    end
+end
+
+-- Build a deduplicated list of ONLY genuinely uncached, non-skipped remote image URLs.
+-- Already-cached (.jpg/.png/.gif) and negative-cached (.skip) URLs are skipped in 0ms.
+function ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn, opts)
+    opts = opts or {}
+    local full_offline = opts.full_offline == true
+    local max_entries = full_offline and 0 or (tonumber(opts.max_entries) or tonumber(cfg.image_cache_entries) or 40)
+    local max_per_entry = tonumber(opts.max_per_entry) or (full_offline and 8 or 6)
+    local queue = {}
+    local seen_urls = {}
+
+    local function scanEntry(e)
+        local content = (get_body_fn and get_body_fn(e)) or e.content
+        if not content or not content:find("<img", 1, true) then
+            return false
+        end
+        local per_entry = 0
+        for tag in content:gmatch("<img%s+[^>]+>") do
+            if (not e.starred) and per_entry >= max_per_entry then break end
+            local raw_src = extractImgSrc(tag)
+            if raw_src and not raw_src:match("^data:") then
+                local url = resolveUrl(raw_src, cfg, active_base_url)
+                if url and not seen_urls[url] then
+                    seen_urls[url] = true
+                    local hash = hashUrl(url)
+                    if (not findExistingFile(hash)) and (not hasSkipMarker(hash)) then
+                        table.insert(queue, { url = url, starred = e.starred == true })
+                        per_entry = per_entry + 1
+                    end
+                end
+            end
+        end
+        return true
+    end
+
+    -- Pass 1: ALL starred entries first (exempt from 40-article cap)
+    for _, e in ipairs(entries or {}) do
+        if e.starred then
+            scanEntry(e)
+        end
+    end
+
+    -- Pass 2: Unstarred unread entries up to max_entries
+    local seen_normal = 0
+    for _, e in ipairs(entries or {}) do
+        if max_entries > 0 and seen_normal >= max_entries then break end
+        if (not e.starred) and e.status ~= "read" then
+            if scanEntry(e) then
+                seen_normal = seen_normal + 1
+            end
+        end
+    end
+    return queue
+end
+
+-- Non-blocking, tap-to-cancel cooperative image prefetch via UIManager:scheduleIn.
+-- Falls back cleanly to synchronous prefetchEntries in headless test environments.
+function ImgCache.prefetchEntriesAsync(entries, cfg, active_base_url, get_body_fn, opts)
+    if not cfg or not cfg.show_images or not (cfg.cache_images_on_sync or (opts and opts.full_offline)) then
+        return 0
+    end
+    ImgCache.cancelPrefetch()
+    opts = opts or {}
+    local full_offline = opts.full_offline == true
+    local queue = ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn, opts)
+    if #queue == 0 then
+        return 0
+    end
+
+    local ok_ui, UIManager = pcall(require, "ui/uimanager")
+    local ok_im, InfoMessage = pcall(require, "ui/widget/infomessage")
+    if (not ok_ui) or (not UIManager) or (not UIManager.scheduleIn) or (not ok_im) or (not InfoMessage) then
+        return ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, nil, opts)
+    end
+
+    local ok_i18n, I18n = pcall(require, "koreeder_i18n")
+    local T = (ok_i18n and I18n and I18n.t) or function(s) return s end
+
+    local max_seconds = tonumber(opts.max_seconds) or (full_offline and 300 or (tonumber(cfg.image_cache_budget_sec) or 18))
+    local starred_budget = full_offline and 300 or math.max(max_seconds * 2, 30)
+    local started_at = Config.nowSec()
+    local total = #queue
+    local idx = 1
+    local last_ui_at = 0
+
+    local sess = { cancelled = false, updating = false, msg = nil, task = nil }
+    ImgCache._active_prefetch = sess
+
+    local function showProgress(cur)
+        if sess.msg then
+            local old_m = sess.msg
+            sess.msg = nil
+            sess.updating = true
+            pcall(UIManager.close, UIManager, old_m)
+            sess.updating = false
+        end
+        local m = InfoMessage:new{
+            text = string.format(T("Caching images… (%d/%d)\nTap to cancel"), cur, total),
+            dismiss_callback = function()
+                if (not sess.updating) and (not sess.cancelled) and ImgCache._active_prefetch == sess then
+                    sess.cancelled = true
+                    sess.msg = nil
+                    if sess.task then
+                        pcall(UIManager.unschedule, UIManager, sess.task)
+                        sess.task = nil
+                    end
+                    ImgCache._active_prefetch = nil
+                    UIManager:show(InfoMessage:new{
+                        text = T("Image caching cancelled"),
+                        timeout = 1.5,
+                    })
+                end
+            end,
+        }
+        sess.msg = m
+        UIManager:show(m)
+        last_ui_at = Config.nowSec()
+    end
+
+    local function finish()
+        if sess.msg then
+            local m = sess.msg
+            sess.msg = nil
+            -- Prevent dismiss_callback from firing "cancelled" on normal completion
+            sess.cancelled = true
+            pcall(UIManager.close, UIManager, m)
+        end
+        sess.task = nil
+        if ImgCache._active_prefetch == sess then
+            ImgCache._active_prefetch = nil
+        end
+    end
+
+    local function step()
+        if sess.cancelled or ImgCache._active_prefetch ~= sess then
+            return
+        end
+        if idx > total then
+            finish()
+            return
+        end
+        local item = queue[idx]
+        local budget = item.starred and starred_budget or max_seconds
+        if (Config.nowSec() - started_at) >= budget then
+            finish()
+            return
+        end
+        if last_ui_at == 0 or (Config.nowSec() - last_ui_at) >= 1.5 then
+            showProgress(idx)
+        end
+        ImgCache.ensureCached(item.url, cfg, active_base_url, true)
+        idx = idx + 1
+        if idx > total or sess.cancelled then
+            finish()
+            return
+        end
+        sess.task = step
+        UIManager:scheduleIn(0.05, step)
+    end
+
+    sess.task = step
+    UIManager:scheduleIn(0.05, step)
+    return total
+end
+
 -- Remove images older than max_age_days and trim oldest if exceeding max_total_mb.
 function ImgCache.prune(max_age_days, max_total_mb)
     max_age_days = tonumber(max_age_days) or 7

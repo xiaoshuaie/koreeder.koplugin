@@ -676,14 +676,9 @@ function Store.sync(state, api, cfg, on_progress, opts)
     local cache_mb_cap = full_offline and math.max(tonumber(cfg.image_cache_max_mb) or 100, 300) or cfg.image_cache_max_mb
     pcall(ImgCache.prune, 7, cache_mb_cap)
     if cfg.show_images and (cfg.cache_images_on_sync or full_offline) then
-        if on_progress then
-            pcall(on_progress, T("Caching images…"))
-        end
-        pcall(ImgCache.prefetchEntries, merged, cfg, api.last_active_url, Store.getEntryContent, function(done, total)
-            if on_progress then
-                pcall(on_progress, string.format("%s (%d/%d)", T("Caching images…"), done, total))
-            end
-        end, { full_offline = full_offline })
+        pcall(ImgCache.prefetchEntriesAsync, merged, cfg, api.last_active_url, Store.getEntryContent, {
+            full_offline = full_offline,
+        })
     end
     collectgarbage("collect")
 

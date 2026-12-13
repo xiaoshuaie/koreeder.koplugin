@@ -429,7 +429,7 @@ test("store: time-window sync, index/body split, lazy read, and orphan pruning",
     assertEq(Store.getEntryContent(state.entries[1]), "<p>Hi Lazy Body</p>", "lazy body read from bodies/201.html")
     assertEq(Store.getEntryContent({ id = 101 }), "", "orphan body 101 pruned after sync")
     assertEq(Store.countPending(state), 0, "pending cleared after sync")
-    assertEq(progress_stages[1], "Caching images…", "on_progress invoked")
+    assertEq(#progress_stages, 0, "no blocking image toast when entries have 0 uncached images")
 end)
 
 test("imgcache: downloads valid PNG, rejects HTML 403, rewrites HTML offline", function()
