@@ -1075,7 +1075,10 @@ function ArticleReader:sharePlainText()
     local entry = self:_currentEntry()
     if not entry then return end
     local w = Screen:getWidth()
-    if Device.hasClipboard and Device:hasClipboard() and Device.input and Device.input.setClipboardText then
+    -- Only copy to system clipboard on Android (where WeChat lives on the same device).
+    -- On Kindle / e-ink devices, always show an offline QR code for phone scanning!
+    if Device.isAndroid and Device:isAndroid() and Device.hasClipboard and Device:hasClipboard()
+        and Device.input and Device.input.setClipboardText then
         local text = ArticleReader.extractPlainShareText(entry)
         Device.input.setClipboardText(text)
         UIManager:show(Notification:new{ text = T("Copied plain text") })
