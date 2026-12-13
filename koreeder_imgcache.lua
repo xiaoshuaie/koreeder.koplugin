@@ -417,16 +417,26 @@ function ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn
     local full_offline = opts.full_offline == true
     local max_entries = full_offline and 0 or (tonumber(opts.max_entries) or tonumber(cfg.image_cache_entries) or 40)
     local max_per_entry = tonumber(opts.max_per_entry) or (full_offline and 8 or 6)
+    local max_queue = full_offline and 200 or 30
     local queue = {}
     local seen_urls = {}
+    local scanned = 0
 
     local function scanEntry(e)
+        if #queue >= max_queue then
+            return false
+        end
+        scanned = scanned + 1
+        if scanned % 20 == 0 then
+            collectgarbage("step", 200)
+        end
         local content = (get_body_fn and get_body_fn(e)) or e.content
         if not content or not content:find("<img", 1, true) then
             return false
         end
         local per_entry = 0
         for tag in content:gmatch("<img%s+[^>]+>") do
+            if #queue >= max_queue then break end
             if (not e.starred) and per_entry >= max_per_entry then break end
             local raw_src = extractImgSrc(tag)
             if raw_src and not raw_src:match("^data:") then
@@ -444,8 +454,9 @@ function ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn
         return true
     end
 
-    -- Pass 1: ALL starred entries first (exempt from 40-article cap)
+    -- Pass 1: ALL starred entries first (exempt from 40-article cap, bounded by max_queue for low-RAM Kindle)
     for _, e in ipairs(entries or {}) do
+        if #queue >= max_queue then break end
         if e.starred then
             scanEntry(e)
         end
@@ -454,6 +465,7 @@ function ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn
     -- Pass 2: Unstarred unread entries up to max_entries
     local seen_normal = 0
     for _, e in ipairs(entries or {}) do
+        if #queue >= max_queue then break end
         if max_entries > 0 and seen_normal >= max_entries then break end
         if (not e.starred) and e.status ~= "read" then
             if scanEntry(e) then
@@ -461,6 +473,7 @@ function ImgCache.collectUncachedUrls(entries, cfg, active_base_url, get_body_fn
             end
         end
     end
+    collectgarbage("collect")
     return queue
 end
 
@@ -559,7 +572,8 @@ function ImgCache.prefetchEntriesAsync(entries, cfg, active_base_url, get_body_f
         if last_ui_at == 0 or (Config.nowSec() - last_ui_at) >= 1.5 then
             showProgress(idx)
         end
-        ImgCache.ensureCached(item.url, cfg, active_base_url, true)
+        pcall(ImgCache.ensureCached, item.url, cfg, active_base_url, true)
+        collectgarbage("step", 200)
         idx = idx + 1
         if idx > total or sess.cancelled then
             finish()

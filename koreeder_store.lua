@@ -675,6 +675,7 @@ function Store.sync(state, api, cfg, on_progress, opts)
     Store._bodies_stats_cache = nil
     local cache_mb_cap = full_offline and math.max(tonumber(cfg.image_cache_max_mb) or 100, 300) or cfg.image_cache_max_mb
     pcall(ImgCache.prune, 7, cache_mb_cap)
+    collectgarbage("collect")
     if cfg.show_images and (cfg.cache_images_on_sync or full_offline) then
         pcall(ImgCache.prefetchEntriesAsync, merged, cfg, api.last_active_url, Store.getEntryContent, {
             full_offline = full_offline,
