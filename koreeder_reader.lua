@@ -321,7 +321,7 @@ function ArticleReader.hasBilingual(html)
     local total_p = 0
     for _ in body:gmatch("<p[^>]*>") do total_p = total_p + 1 end
     local pair_count = 0
-    for _, tag in ipairs({ "p", "h2", "h3", "h4", "blockquote" }) do
+    for _, tag in ipairs({ "p", "h2", "h3", "h4", "li", "blockquote" }) do
         local pat = "<" .. tag .. "[^>]*>(.-)</" .. tag .. ">%s*<" .. tag .. "[^>]*>(.-)</" .. tag .. ">"
         for in1, in2 in body:gmatch(pat) do
             if isMostlyEnglish(in1) and isMostlyChinese(in2) then
@@ -380,7 +380,7 @@ function ArticleReader.applyDisplayMode(html, mode, opts)
     end
 
     -- Transform consecutive bilingual <p>EN</p><p>ZH</p> (or <h2>/<h3>/<blockquote>) pairs
-    for _, tag in ipairs({ "p", "h2", "h3", "h4", "blockquote" }) do
+    for _, tag in ipairs({ "p", "h2", "h3", "h4", "li", "blockquote" }) do
         local pat = "(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)%s*(<" .. tag .. "([^>]*)>(.-)</" .. tag .. ">)"
         body = body:gsub(pat, function(full1, attr1, in1, full2, attr2, in2)
             if isMostlyEnglish(in1) and isMostlyChinese(in2) then
@@ -1423,6 +1423,12 @@ function ArticleReader.exportEntryToHtml(entry, cfg)
         "hr { border: 0; border-top: 1px solid #999; margin: 0.6em 0 1em 0; }",
         "img { max-width: 100%; height: auto; display: block; margin: 0.6em auto; }",
         "blockquote { margin: 0.6em 0; padding-left: 0.8em; border-left: 3px solid #666; }",
+        "pre { white-space: pre-wrap; word-break: break-all; font-size: 0.82em; background: #f2f2f2; padding: 0.45em 0.6em; border: 1px solid #ccc; margin: 0.6em 0; }",
+        "code { font-size: 0.86em; background: #f2f2f2; padding: 0 0.18em; }",
+        "pre code { background: transparent; padding: 0; font-size: 1em; }",
+        "table { border-collapse: collapse; width: 100%; font-size: 0.85em; margin: 0.6em 0; }",
+        "th, td { border: 1px solid #999; padding: 0.25em 0.4em; text-align: left; }",
+        "th { background: #eee; font-weight: bold; }",
         ArticleReader.bilingualCss(cfg.bilingual_mode, ArticleReader.hasDigest(body)),
         "</style></head><body>",
         "<h1>", escapeHtml(entry.title), "</h1>",
