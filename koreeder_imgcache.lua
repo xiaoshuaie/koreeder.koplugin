@@ -62,6 +62,19 @@ local function findExistingFile(hash)
     return nil
 end
 
+local function hasSkipMarker(hash)
+    local path = ImgCache.getCacheDir() .. "/" .. hash .. ".skip"
+    return lfs.attributes(path, "mode") == "file"
+end
+
+local function writeSkipMarker(hash)
+    local path = ImgCache.getCacheDir() .. "/" .. hash .. ".skip"
+    local f = io.open(path, "wb")
+    if f then
+        f:close()
+    end
+end
+
 local function trimSlash(u)
     if not u then return "" end
     return (u:gsub("/+$", ""))
@@ -201,30 +214,37 @@ local function fetchBytes(url, cfg, active_base_url, depth)
     return table.concat(chunks)
 end
 
--- Download a single image into cache if not already present; returns local filename or nil.
+-- Download a single image into cache if not already present;
+-- returns (local_filename_or_nil, did_network_request).
 function ImgCache.ensureCached(raw_url, cfg, active_base_url, allow_network)
     local url = resolveUrl(raw_url, cfg, active_base_url)
-    if not url then return nil end
+    if not url then return nil, false end
 
     local hash = hashUrl(url)
     local existing = findExistingFile(hash)
     if existing then
-        return existing
+        return existing, false
+    end
+
+    if hasSkipMarker(hash) then
+        return nil, false
     end
 
     if not allow_network then
-        return nil
+        return nil, false
     end
 
     local data = fetchBytes(url, cfg, active_base_url, 0)
     if not data then
-        return nil
+        writeSkipMarker(hash)
+        return nil, true
     end
 
     local ext = detectImageExt(data)
     if not ext then
         logger.dbg("KO Reeder ImgCache: skipped non-image payload for", url)
-        return nil
+        writeSkipMarker(hash)
+        return nil, true
     end
 
     local filename = hash .. ext
@@ -232,13 +252,13 @@ function ImgCache.ensureCached(raw_url, cfg, active_base_url, allow_network)
     local tmp_path = full_path .. ".tmp"
 
     local f = io.open(tmp_path, "wb")
-    if not f then return nil end
+    if not f then return nil, true end
     f:write(data)
     f:close()
     os.rename(tmp_path, full_path)
     ImgCache._stats_cache = nil
 
-    return filename
+    return filename, true
 end
 
 local function extractImgSrc(tag)
@@ -277,9 +297,9 @@ function ImgCache.prepareHtml(html, cfg, opts)
         end
         local in_budget = (Config.nowSec() - started_at) < max_seconds
         local can_net = allow_network and in_budget and (fetched < max_images)
-        local filename = ImgCache.ensureCached(src, cfg, active_base_url, can_net)
+        local filename, did_net = ImgCache.ensureCached(src, cfg, active_base_url, can_net)
+        if did_net then fetched = fetched + 1 end
         if filename then
-            if can_net then fetched = fetched + 1 end
             return '<img src="' .. filename .. '"/>'
         end
         return ""
@@ -300,6 +320,8 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on
     local max_per_entry = tonumber(opts.max_per_entry) or (full_offline and 8 or 6)
     local max_seconds = tonumber(opts.max_seconds) or (full_offline and 300 or (tonumber(cfg.image_cache_budget_sec) or 18))
     local started_at = Config.nowSec()
+    local last_progress_at = 0
+    local starred_budget = full_offline and 300 or math.max(max_seconds * 2, 30)
     local seen_entries = 0
     local cached_count = 0
 
@@ -317,20 +339,28 @@ function ImgCache.prefetchEntries(entries, cfg, active_base_url, get_body_fn, on
             if count_toward_cap then
                 seen_entries = seen_entries + 1
             end
-            if on_progress and ((not full_offline) or seen_entries == 1 or seen_entries % 5 == 0) then
-                pcall(on_progress, seen_entries, total_target)
-            end
             local per_entry = 0
+            local entry_did_net = false
             for tag in content:gmatch("<img%s+[^>]+>") do
                 if (not e.starred) and per_entry >= max_per_entry then break end
-                if (not e.starred) and (Config.nowSec() - started_at) >= max_seconds then break end
+                local budget = e.starred and starred_budget or max_seconds
+                if (Config.nowSec() - started_at) >= budget then break end
                 local src = extractImgSrc(tag)
                 if src and not src:match("^data:") then
-                    local fn = ImgCache.ensureCached(src, cfg, active_base_url, true)
+                    local fn, did_net = ImgCache.ensureCached(src, cfg, active_base_url, true)
+                    if did_net then entry_did_net = true end
                     if fn then
                         per_entry = per_entry + 1
                         cached_count = cached_count + 1
                     end
+                end
+            end
+            -- Throttle e-ink progress popups: skip fully-cached articles and rate-limit to >=1.5s
+            if on_progress and entry_did_net then
+                local now_s = Config.nowSec()
+                if last_progress_at == 0 or (now_s - last_progress_at) >= 1.5 then
+                    last_progress_at = now_s
+                    pcall(on_progress, seen_entries, total_target)
                 end
             end
         end
@@ -368,7 +398,8 @@ function ImgCache.prune(max_age_days, max_total_mb)
     local total_bytes = 0
 
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font")
+            and not name:match("%.skip$") and not name:match("%.tmp$") then
             local path = dir .. "/" .. name
             local attr = lfs.attributes(path)
             if attr and attr.mode == "file" then
@@ -405,7 +436,8 @@ function ImgCache.getStats(force)
     local count = 0
     local bytes = 0
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font")
+            and not name:match("%.skip$") and not name:match("%.tmp$") then
             local attr = lfs.attributes(dir .. "/" .. name)
             if attr and attr.mode == "file" then
                 count = count + 1
@@ -421,7 +453,8 @@ function ImgCache.clearAll()
     local dir = ImgCache.getCacheDir()
     local removed = 0
     for name in lfs.dir(dir) do
-        if name ~= "." and name ~= ".." and not name:match("^_active_font") then
+        if name ~= "." and name ~= ".." and not name:match("^_active_font")
+            and not name:match("%.skip$") and not name:match("%.tmp$") then
             if os.remove(dir .. "/" .. name) then
                 removed = removed + 1
             end
