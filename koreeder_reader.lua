@@ -262,14 +262,26 @@ end
 
 local function isMostlyEnglish(s)
     local cjk, latin, words = countLangChars(s)
-    -- Require >= 4 English words so short product names like "SenseNova Realita"
-    -- in Chinese articles never falsely trigger bilingual mode.
+    -- Strict threshold for untagged bilingual detection (avoids false positives on Chinese articles)
     return latin >= 18 and words >= 4 and (cjk * 4) < latin
 end
 
 local function isMostlyChinese(s)
     local cjk, latin = countLangChars(s)
     return cjk >= 4 and (cjk * 3) >= latin
+end
+
+-- Relaxed pair matchers used ONLY inside applyDisplayMode on consecutive identical tags
+-- (<tag>EN</tag><tag>ZH</tag>) so short headings ("2.1 Task Construction" / "目录")
+-- and tech/author sentences ("感谢 Trevor Blackwell、Maria Daniels") switch cleanly.
+local function isPairEnglish(s)
+    local cjk, latin = countLangChars(s)
+    return (cjk == 0 and latin >= 4) or (latin >= 12 and (cjk * 4) < latin)
+end
+
+local function isPairChinese(s)
+    local cjk = countLangChars(s)
+    return cjk >= 2
 end
 
 -- Extract optional digest block (<aside>提炼导读...</aside> or <section class="ko-digest">...)
@@ -443,8 +455,8 @@ function ArticleReader.applyDisplayMode(html, mode, opts)
             if b2
                 and b1.tag == b2.tag
                 and body:sub(b1.e + 1, b2.s - 1):match("^%s*$")
-                and isMostlyEnglish(b1.inner)
-                and isMostlyChinese(b2.inner) then
+                and isPairEnglish(b1.inner)
+                and isPairChinese(b2.inner) then
                 table.insert(out, body:sub(cursor, b1.s - 1))
                 if mode == "zh" then
                     table.insert(out, "<" .. b2.tag .. b2.attr .. ">" .. b2.inner .. "</" .. b2.tag .. ">")

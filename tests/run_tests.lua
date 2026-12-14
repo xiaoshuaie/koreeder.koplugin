@@ -1150,6 +1150,23 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     local en_only = ArticleReader.applyDisplayMode(pg_html, "en")
     assertTrue(en_only:find("In the science fiction books", 1, true) ~= nil, "en mode keeps English para")
     assertTrue(en_only:find("在我小时候读的科幻小说里", 1, true) == nil, "en mode strips Chinese para")
+
+    -- Short headings & English-heavy tech/author translations must also pair cleanly
+    local short_html = table.concat({
+        "<h3>2.1 Task Construction</h3>",
+        "<h3>2.1 任务构建</h3>",
+        "<h3>Table of contents</h3>",
+        "<h3>目录</h3>",
+        "<p>Thanks to Trevor Blackwell, Maria Daniels, Jessica Livingston.</p>",
+        "<p>感谢 Trevor Blackwell、Maria Daniels、Jessica Livingston。</p>",
+    }, "\n")
+    local short_zh = ArticleReader.applyDisplayMode(short_html, "zh")
+    assertTrue(short_zh:find("2.1 任务构建", 1, true) ~= nil, "zh mode keeps short heading translation")
+    assertTrue(short_zh:find("Task Construction", 1, true) == nil, "zh mode strips short English heading")
+    assertTrue(short_zh:find("目录", 1, true) ~= nil, "zh mode keeps 2-char Chinese heading")
+    assertTrue(short_zh:find("Table of contents", 1, true) == nil, "zh mode strips short English TOC heading")
+    assertTrue(short_zh:find("感谢 Trevor Blackwell", 1, true) ~= nil, "zh mode keeps English-heavy Chinese sentence")
+    assertTrue(short_zh:find("Thanks to Trevor Blackwell", 1, true) == nil, "zh mode strips English author credit")
 end)
 
 -- Cleanup temp dir
