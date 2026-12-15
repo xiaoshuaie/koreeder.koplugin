@@ -1167,6 +1167,24 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     assertTrue(short_zh:find("Table of contents", 1, true) == nil, "zh mode strips short English TOC heading")
     assertTrue(short_zh:find("感谢 Trevor Blackwell", 1, true) ~= nil, "zh mode keeps English-heavy Chinese sentence")
     assertTrue(short_zh:find("Thanks to Trevor Blackwell", 1, true) == nil, "zh mode strips English author credit")
+
+    -- Offline reading progress monotonic bucketing & batch flush
+    local pst = { pending_progress = {}, pending_read = {}, pending_unread = {}, pending_star = {}, pending_skip = {} }
+    Store.recordProgress(pst, 501, 30)
+    assertEq(pst.pending_progress["501"], 25, "30% buckets to 25")
+    Store.recordProgress(pst, 501, 80)
+    assertEq(pst.pending_progress["501"], 75, "80% upgrades monotonically to 75")
+    Store.recordProgress(pst, 501, 50)
+    assertEq(pst.pending_progress["501"], 75, "lower 50% never downgrades 75")
+    local flushed_prog = nil
+    local ok_fl = Store.flushPending(pst, {
+        updateEntriesStatus = function() return {}, nil end,
+        toggleBookmark = function() return {}, nil end,
+        reportProgress = function(_, items) flushed_prog = items; return { ok = true }, nil end,
+    }, {})
+    assertTrue(ok_fl, "flushPending with pending_progress succeeds")
+    assertTrue(flushed_prog ~= nil and #flushed_prog == 1 and flushed_prog[1].id == 501 and flushed_prog[1].pct == 75, "flushed progress batch")
+    assertEq(next(pst.pending_progress), nil, "pending_progress cleared after flush")
 end)
 
 -- Cleanup temp dir

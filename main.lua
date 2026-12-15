@@ -220,11 +220,32 @@ end
 -- When reading a KO Reeder article in KOReader's native ReaderUI, require 2
 -- Next-Page presses at the end of the article to seamlessly advance to the
 -- next RSS article (suppresses KOReader's default End-of-Book popup).
+function KOReeder:onPageUpdate(pageno)
+    if not self:_isViewingNativeArticle() then return false end
+    local Config = require("koreeder_config")
+    local Store = require("koreeder_store")
+    local session = Config._native_session
+    if session and session.state and session.entries and session.index then
+        local entry = session.entries[session.index]
+        if entry and entry.id then
+            local total = (self.ui and self.ui.document and self.ui.document.getPageCount and self.ui.document:getPageCount()) or 1
+            local cur = tonumber(pageno) or 1
+            local pct = (total <= 1 or cur >= total) and 100 or math.floor((cur / total) * 100 + 0.5)
+            pcall(Store.recordProgress, session.state, entry.id, pct)
+        end
+    end
+    return false
+end
+
 function KOReeder:onEndOfBook()
     if not self:_isViewingNativeArticle() then return false end
     local Config = require("koreeder_config")
+    local Store = require("koreeder_store")
     local session = Config._native_session
     if not session or not session.entries then return false end
+    if session.state and session.index and session.entries[session.index] then
+        pcall(Store.recordProgress, session.state, session.entries[session.index].id, 100)
+    end
     if Config.shouldDebouncePageTurn(self) then return true end
 
     local Notification = require("ui/widget/notification")

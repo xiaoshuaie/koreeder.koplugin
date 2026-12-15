@@ -338,4 +338,11 @@ function API.refreshAllFeeds(cfg)
     return request(cfg, "PUT", "/v1/feeds/refresh")
 end
 
+function API.reportProgress(cfg, items)
+    if not items or #items == 0 then
+        return {}, nil
+    end
+    return request(cfg, "POST", "/v1/koreeder/progress", { items = items })
+end
+
 return API

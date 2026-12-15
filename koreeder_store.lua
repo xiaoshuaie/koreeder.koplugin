@@ -95,6 +95,7 @@ function Store.load()
         pending_unread   = s_store:readSetting("pending_unread") or {},
         pending_star     = s_store:readSetting("pending_star") or {},
         pending_skip     = s_store:readSetting("pending_skip") or {},
+        pending_progress = s_store:readSetting("pending_progress") or {},
         status_overrides = status_overrides,
         star_overrides   = star_overrides,
     }
@@ -107,6 +108,7 @@ function Store.saveState(state)
     s_store:saveSetting("pending_unread", state.pending_unread or {})
     s_store:saveSetting("pending_star", state.pending_star or {})
     s_store:saveSetting("pending_skip", state.pending_skip or {})
+    s_store:saveSetting("pending_progress", state.pending_progress or {})
     s_store:saveSetting("status_overrides", state.status_overrides or {})
     s_store:saveSetting("star_overrides", state.star_overrides or {})
     s_store:flush()
@@ -347,6 +349,30 @@ function Store.updateEntryContent(state, entry_id, html)
 end
 
 -- Flush queued offline mutations to Miniflux before pulling fresh entries.
+function Store.recordProgress(state, entry_id, pct)
+    if not state or not entry_id then return end
+    pct = tonumber(pct) or 0
+    local bucket = 0
+    if pct >= 90 then
+        bucket = 100
+    elseif pct >= 70 then
+        bucket = 75
+    elseif pct >= 45 then
+        bucket = 50
+    elseif pct >= 20 then
+        bucket = 25
+    else
+        return
+    end
+    state.pending_progress = state.pending_progress or {}
+    local k = tostring(entry_id)
+    local prev = tonumber(state.pending_progress[k]) or 0
+    if bucket > prev then
+        state.pending_progress[k] = bucket
+        Store.saveState(state)
+    end
+end
+
 function Store.flushPending(state, api, cfg)
     local read_ids = {}
     for k, v in pairs(state.pending_read or {}) do
@@ -383,6 +409,23 @@ function Store.flushPending(state, api, cfg)
             local _, err = api.toggleBookmark(cfg, tonumber(k))
             if err then return false, "Sync star failed: " .. err end
             state.pending_star[k] = nil
+        end
+    end
+
+    if api.reportProgress and state.pending_progress then
+        local prog_items = {}
+        for k, pct in pairs(state.pending_progress) do
+            local id_num = tonumber(k)
+            local pct_num = tonumber(pct)
+            if id_num and pct_num and pct_num >= 20 then
+                table.insert(prog_items, { id = id_num, pct = pct_num })
+            end
+        end
+        if #prog_items > 0 then
+            local ok_p, res_p = pcall(api.reportProgress, cfg, prog_items)
+            if ok_p and res_p ~= nil then
+                state.pending_progress = {}
+            end
         end
     end
 

@@ -652,12 +652,17 @@ end
 
 function ArticleReader:_finalizeCurrentProgress()
     local entry = self:_currentEntry()
-    if not entry or not self.cfg.mark_read_on_open then return end
-    if entry.status == "read" then return end
+    if not entry then return end
 
     local hb = self.html_widget and self.html_widget.htmlbox_widget
-    local total = (hb and hb.page_count) or 1
+    local total = math.max(1, (hb and hb.page_count) or 1)
     local seen = math.max(self.max_page_seen or 1, (hb and hb.page_number) or 1)
+    local pct = (total <= 1 or seen >= total) and 100 or math.floor((seen / total) * 100 + 0.5)
+    if self.state and Store.recordProgress then
+        pcall(Store.recordProgress, self.state, entry.id, pct)
+    end
+
+    if not self.cfg.mark_read_on_open or entry.status == "read" then return end
 
     if total <= 1 or seen >= total or entry.starred then
         -- 100% finished (or starred): true "Read" (interested)
@@ -848,6 +853,9 @@ function ArticleReader:_buildLayout(restore_ratio)
         width = w - pad * 2,
         height = html_h,
         dialog = self,
+        html_link_tapped_callback = function(link)
+            self:handleHtmlLinkTap(link)
+        end,
     }
 
     -- Respect KOReader's global "Disable tap page turns" setting (prevents
@@ -1169,6 +1177,60 @@ function ArticleReader:sharePlainText()
         text = text,
         width = math.floor(w * 0.78),
     })
+end
+
+function ArticleReader:_findLocalEntry(entry_id, url)
+    local entries = self.state and self.state.entries
+    if not entries then return nil end
+    local target_num = entry_id and tonumber(entry_id) or nil
+    for _, e in ipairs(entries) do
+        if target_num and tonumber(e.id) == target_num then
+            return e
+        end
+    end
+    if url and url ~= "" then
+        for _, e in ipairs(entries) do
+            if e.url == url then
+                return e
+            end
+        end
+    end
+    return nil
+end
+
+function ArticleReader:handleHtmlLinkTap(link)
+    local url = type(link) == "table" and (link.uri or link.url) or tostring(link or "")
+    if not url or url == "" then return end
+
+    local eid = url:match("/entry/(%d+)") or url:match("koreeder://entry/(%d+)")
+    local target = self:_findLocalEntry(eid, url)
+    if target then
+        UIManager:show(ArticleReader:new{
+            entries      = { target },
+            index        = 1,
+            state        = self.state,
+            on_update    = self.on_update,
+            on_back_home = self.on_back_home,
+            on_close_all = self.on_close_all,
+        })
+        return
+    end
+
+    if eid then
+        UIManager:show(Notification:new{
+            text = string.format("本地缓存未找到文章 #%s，请先同步", tostring(eid)),
+            timeout = 2.5,
+        })
+        return
+    end
+
+    if url:match("^https?://") then
+        local w = Screen:getWidth()
+        UIManager:show(QRMessage:new{
+            text = url,
+            width = math.floor(w * 0.75),
+        })
+    end
 end
 
 function ArticleReader:showShareMenu()
