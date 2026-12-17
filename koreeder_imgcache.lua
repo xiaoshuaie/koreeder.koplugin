@@ -9,6 +9,8 @@ local https  = require("ssl.https")
 local lfs    = require("libs/libkoreader-lfs")
 local mime   = require("mime")
 local logger = require("logger")
+local _ok_su, socketutil = pcall(require, "socketutil")
+if not _ok_su then socketutil = nil end
 
 local Config = require("koreeder_config")
 
@@ -175,6 +177,7 @@ local function fetchBytes(url, cfg, active_base_url, depth)
     local is_https = url:match("^https://") ~= nil
     local client = is_https and https or http
     http.TIMEOUT = TIMEOUT_SEC
+    https.TIMEOUT = TIMEOUT_SEC
 
     local req_opts = {
         url = url,
@@ -188,8 +191,14 @@ local function fetchBytes(url, cfg, active_base_url, depth)
         req_opts.verify = "none"
     end
 
-    local ok, code, resp_headers = client.request(req_opts)
-    if aborted or not ok then
+    if socketutil and socketutil.set_timeout then
+        pcall(socketutil.set_timeout, socketutil, TIMEOUT_SEC, TIMEOUT_SEC * 2 + 1)
+    end
+    local call_ok, ok, code, resp_headers = pcall(client.request, req_opts)
+    if socketutil and socketutil.reset_timeout then
+        pcall(socketutil.reset_timeout, socketutil)
+    end
+    if (not call_ok) or aborted or (not ok) then
         return nil
     end
 

@@ -9,11 +9,17 @@ local ltn12  = require("ltn12")
 local json   = require("json")
 local mime   = require("mime")
 local logger = require("logger")
+local _ok_su, socketutil = pcall(require, "socketutil")
+if not _ok_su then socketutil = nil end
 
 local API = {}
 
-local TIMEOUT_SEC     = 10
-local LAN_TIMEOUT_SEC = 3
+local TIMEOUT_SEC          = 8
+local TOTAL_TIMEOUT_SEC    = 15
+local LAN_TIMEOUT_SEC      = 2
+local LAN_TOTAL_TIMEOUT    = 4
+local PROBE_TIMEOUT_SEC    = 4
+local PROBE_TOTAL_TIMEOUT  = 6
 local GZIP_CHUNK_SIZE = 65536           -- 64 KB reusable C inflate buffer
 local GZIP_MAX_OUTPUT = 16 * 1024 * 1024 -- 16 MB hard cap (guards 512MB e-ink RAM)
 
@@ -160,7 +166,7 @@ local function buildAuthHeaders(cfg)
     return headers
 end
 
-local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
+local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers, timeout_opts)
     local full_url = trimSlash(base_url) .. path
     local headers = buildAuthHeaders(cfg)
     if extra_headers then
@@ -189,14 +195,32 @@ local function rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
     end
 
     local is_https = full_url:match("^https://") ~= nil
+    local is_lan = isPrivateLanUrl(base_url)
     local client = is_https and https or http
-    http.TIMEOUT = isPrivateLanUrl(base_url) and LAN_TIMEOUT_SEC or TIMEOUT_SEC
+    local block_t = is_lan and LAN_TIMEOUT_SEC or TIMEOUT_SEC
+    local total_t = is_lan and LAN_TOTAL_TIMEOUT or TOTAL_TIMEOUT_SEC
+    if timeout_opts then
+        if timeout_opts.block then block_t = math.min(block_t, timeout_opts.block) end
+        if timeout_opts.total then total_t = math.min(total_t, timeout_opts.total) end
+    end
+
+    http.TIMEOUT = block_t
+    https.TIMEOUT = block_t
     if is_https then
         req_opts.protocol = "any"
         req_opts.verify = "none"
     end
 
-    local ok, code, resp_headers, status_line = client.request(req_opts)
+    if socketutil and socketutil.set_timeout then
+        pcall(socketutil.set_timeout, socketutil, block_t, total_t)
+    end
+    local call_ok, ok, code, resp_headers, status_line = pcall(client.request, req_opts)
+    if socketutil and socketutil.reset_timeout then
+        pcall(socketutil.reset_timeout, socketutil)
+    end
+    if not call_ok then
+        return nil, tostring(ok or "request error")
+    end
     if not ok then
         return nil, tostring(code or "network error")
     end
@@ -242,7 +266,7 @@ end
 
 -- Try last working URL first (avoids repeated LAN timeouts while away from home),
 -- then primary server_url, then fallback_url.
-local function request(cfg, method, path, body_tbl, extra_headers)
+local function request(cfg, method, path, body_tbl, extra_headers, timeout_opts)
     local urls = {}
     local seen = {}
     local function addUrl(u)
@@ -263,7 +287,7 @@ local function request(cfg, method, path, body_tbl, extra_headers)
 
     local last_err = "Unknown error"
     for _, base_url in ipairs(urls) do
-        local data, err = rawRequest(base_url, method, path, cfg, body_tbl, extra_headers)
+        local data, err = rawRequest(base_url, method, path, cfg, body_tbl, extra_headers, timeout_opts)
         if data ~= nil then
             API.last_active_url = trimSlash(base_url)
             return data, nil
@@ -274,8 +298,15 @@ local function request(cfg, method, path, body_tbl, extra_headers)
     return nil, last_err
 end
 
+function API.quickCheck(cfg)
+    return request(cfg, "GET", "/v1/me", nil, nil, {
+        block = PROBE_TIMEOUT_SEC,
+        total = PROBE_TOTAL_TIMEOUT,
+    })
+end
+
 function API.testConnection(cfg)
-    return request(cfg, "GET", "/v1/me")
+    return API.quickCheck(cfg)
 end
 
 function API.fetchFeeds(cfg)

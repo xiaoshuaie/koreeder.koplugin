@@ -1187,6 +1187,24 @@ test("store/ui: article-level cat:* tag overrides feed category cleanly", functi
     assertEq(next(pst.pending_progress), nil, "pending_progress cleared after flush")
 end)
 
+test("sync: fail-fast quickCheck aborts immediately without cascading calls when offline", function()
+    local st = Store.load()
+    local cfg = Config.load()
+    local cascade_calls = 0
+    local mock_offline_api = {
+        quickCheck = function() return nil, "timeout" end,
+        fetchFeedCounters = function() cascade_calls = cascade_calls + 1; return nil, "timeout" end,
+        fetchUnreadEntries = function() cascade_calls = cascade_calls + 1; return nil, "timeout" end,
+        fetchStarredEntries = function() cascade_calls = cascade_calls + 1; return nil, "timeout" end,
+        fetchFeeds = function() cascade_calls = cascade_calls + 1; return nil, "timeout" end,
+        updateEntriesStatus = function() cascade_calls = cascade_calls + 1; return nil, "timeout" end,
+    }
+    local ok, err = Store.sync(st, mock_offline_api, cfg)
+    assertEq(ok, false, "Store.sync returns false when quickCheck fails")
+    assertTrue(tostring(err):find("timeout", 1, true) ~= nil, "returns preflight error message")
+    assertEq(cascade_calls, 0, "zero cascading API requests made after failed preflight")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

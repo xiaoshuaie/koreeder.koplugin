@@ -452,6 +452,14 @@ end
 function Store.sync(state, api, cfg, on_progress, opts)
     opts = opts or {}
     local full_offline = opts.full_offline == true
+    -- Fast fail-fast connectivity preflight so offline / captive-portal / weak Wi-Fi
+    -- aborts in a few seconds instead of hanging across a 10-request cascade.
+    if api.quickCheck then
+        local me, qerr = api.quickCheck(cfg)
+        if not me then
+            return false, tostring(qerr or "Server unreachable")
+        end
+    end
     local ok, err = Store.flushPending(state, api, cfg)
     if not ok then
         return false, err
