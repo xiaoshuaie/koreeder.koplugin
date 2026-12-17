@@ -472,7 +472,16 @@ function Store.sync(state, api, cfg, on_progress, opts)
     local max_entries = tonumber(cfg.max_sync_entries)
     if max_entries == nil then max_entries = 0 end
     local unlimited = (max_entries <= 0)
-    local batch_size = 100
+    local is_lan = api.last_active_url and (
+        api.last_active_url:match("^https?://10%.") ~= nil
+        or api.last_active_url:match("^https?://192%.168%.") ~= nil
+        or api.last_active_url:match("^https?://172%.1[6-9]%.") ~= nil
+        or api.last_active_url:match("^https?://172%.2%d%.") ~= nil
+        or api.last_active_url:match("^https?://172%.3[01]%.") ~= nil
+    )
+    -- Smaller pages over remote/Funnel links finish faster, update progress often,
+    -- and survive transient packet drops without losing a huge 100-entry response.
+    local batch_size = is_lan and 60 or 30
 
     local by_id = {}
     local merged = {}
@@ -508,6 +517,10 @@ function Store.sync(state, api, cfg, on_progress, opts)
                 feed_id         = base_opts.feed_id,
             }
             local res, uerr = api.fetchUnreadEntries(cfg, req_opts)
+            if not res then
+                -- One automatic retry for transient network blips on complex Wi-Fi/Funnel
+                res, uerr = api.fetchUnreadEntries(cfg, req_opts)
+            end
             if not res then
                 if offset == 0 then
                     return false, uerr
