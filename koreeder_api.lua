@@ -14,12 +14,12 @@ if not _ok_su then socketutil = nil end
 
 local API = {}
 
-local TIMEOUT_SEC          = 8
-local TOTAL_TIMEOUT_SEC    = 15
-local LAN_TIMEOUT_SEC      = 2
-local LAN_TOTAL_TIMEOUT    = 4
-local PROBE_TIMEOUT_SEC    = 4
-local PROBE_TOTAL_TIMEOUT  = 6
+local TIMEOUT_SEC          = 15
+local TOTAL_TIMEOUT_SEC    = 45
+local LAN_TIMEOUT_SEC      = 3
+local LAN_TOTAL_TIMEOUT    = 15
+local PROBE_TIMEOUT_SEC    = 6
+local PROBE_TOTAL_TIMEOUT  = 10
 local GZIP_CHUNK_SIZE = 65536           -- 64 KB reusable C inflate buffer
 local GZIP_MAX_OUTPUT = 16 * 1024 * 1024 -- 16 MB hard cap (guards 512MB e-ink RAM)
 
