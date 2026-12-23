@@ -1205,6 +1205,56 @@ test("sync: fail-fast quickCheck aborts immediately without cascading calls when
     assertEq(cascade_calls, 0, "zero cascading API requests made after failed preflight")
 end)
 
+test("sync: incremental sync clears unstarred flags and removes entries read on another device", function()
+    local st = {
+        last_sync = os.time() - 3600,
+        entries = {
+            {
+                id = 9354, feed_id = 10, feed_title = "运营派", category_title = "产品运营",
+                title = "手搓的确幸生活", published_at = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 86400),
+                status = "unread", starred = true, tags = {},
+            },
+            {
+                id = 9355, feed_id = 10, feed_title = "运营派", category_title = "产品运营",
+                title = "仍未读但已取消收藏", published_at = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() - 43200),
+                status = "unread", starred = true, tags = {},
+            },
+        },
+        feeds = {},
+        pending_read = {}, pending_unread = {}, pending_star = {}, pending_skip = {}, pending_progress = {},
+        status_overrides = {}, star_overrides = {},
+    }
+    local cfg = Config.load()
+    cfg.sync_days = 10
+    cfg.max_sync_entries = 0
+    cfg.cache_images_on_sync = false
+
+    -- Server still has 50 older unread items in feed 10 (so lcnt <= scnt),
+    -- while 9354 was read+unstarred on iOS Reeder and 9355 was unstarred (still unread).
+    local mock_api = {
+        quickCheck = function() return { id = 1 }, nil end,
+        fetchFeedCounters = function() return { unreads = { ["10"] = 50 } }, nil end,
+        fetchUnreadEntries = function() return { entries = {} }, nil end,
+        fetchRecentlyRead = function()
+            return { entries = { { id = 9354, status = "read" } } }, nil
+        end,
+        fetchStarredEntries = function() return { entries = {} }, nil end,
+        fetchFeeds = function()
+            return { { id = 10, title = "运营派", hide_globally = false, category = { id = 1, title = "产品运营" } } }, nil
+        end,
+    }
+    local ok, err = Store.sync(st, mock_api, cfg)
+    assertTrue(ok, "incremental sync succeeded: " .. tostring(err))
+    local found_9354, found_9355 = nil, nil
+    for _, e in ipairs(st.entries) do
+        if e.id == 9354 then found_9354 = e end
+        if e.id == 9355 then found_9355 = e end
+    end
+    assertEq(found_9354, nil, "9354 read+unstarred on iOS Reeder removed from Kindle local list")
+    assertTrue(found_9355 ~= nil, "9355 still unread remains in Kindle list")
+    assertEq(found_9355.starred, false, "9355 unstarred on iOS Reeder has starred cleared to false")
+end)
+
 -- Cleanup temp dir
 os.execute("rm -rf " .. TMP_DIR)
 

@@ -594,6 +594,31 @@ function Store.sync(state, api, cfg, on_progress, opts)
             changed_after   = changed_since,
         }, max_entries)
 
+        -- 2c. Pull entries marked READ on another device since last_sync
+        --     and remove them from the local unread set (handles feeds whose
+        --     server unread count includes older entries outside sync_days).
+        if api.fetchRecentlyRead then
+            local rr_res = api.fetchRecentlyRead(cfg, changed_since, 200)
+            if type(rr_res) == "table" and type(rr_res.entries) == "table" and #rr_res.entries > 0 then
+                local read_ids = {}
+                for _, raw in ipairs(rr_res.entries) do
+                    local rid = tonumber(raw.id)
+                    if rid then read_ids[rid] = true end
+                end
+                if next(read_ids) ~= nil then
+                    local still_unread = {}
+                    by_id = {}
+                    for _, e in ipairs(merged) do
+                        if not read_ids[tonumber(e.id)] then
+                            table.insert(still_unread, e)
+                            by_id[e.id] = e
+                        end
+                    end
+                    merged = still_unread
+                end
+            end
+        end
+
         -- 3. Detect feeds whose local unread count still exceeds server count
         --    (e.g. read on iPhone Reeder) and reconcile ONLY those feeds.
         local local_by_feed = {}
@@ -694,16 +719,37 @@ function Store.sync(state, api, cfg, on_progress, opts)
     end
 
     if starred_res and starred_res.entries then
+        local srv_starred_ids = {}
+        local oldest_srv_starred_pub = nil
+        local srv_starred_capped = (#starred_res.entries >= 200)
         for _, raw in ipairs(starred_res.entries) do
             local norm = Store.normalizeEntry(raw)
             raw.content = nil
             if norm.id then
+                srv_starred_ids[norm.id] = true
+                if norm.published_at and norm.published_at ~= "" then
+                    if (not oldest_srv_starred_pub) or norm.published_at < oldest_srv_starred_pub then
+                        oldest_srv_starred_pub = norm.published_at
+                    end
+                end
                 valid_ids[tostring(norm.id)] = true
                 if not by_id[norm.id] then
                     by_id[norm.id] = norm
                     table.insert(merged, norm)
                 else
                     by_id[norm.id].starred = true
+                    by_id[norm.id].status = norm.status or by_id[norm.id].status
+                end
+            end
+        end
+        -- Clear stale local starred flags for entries unstarred on another device
+        for _, e in ipairs(merged) do
+            if e.starred and not srv_starred_ids[e.id] then
+                local in_checked_range = (not srv_starred_capped)
+                    or (not oldest_srv_starred_pub)
+                    or ((e.published_at or "") >= oldest_srv_starred_pub)
+                if in_checked_range then
+                    e.starred = false
                 end
             end
         end

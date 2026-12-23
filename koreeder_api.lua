@@ -346,6 +346,20 @@ function API.fetchStarredEntries(cfg, limit)
     return request(cfg, "GET", path)
 end
 
+-- Fetch entries recently marked read on another device (e.g. iOS Reeder / Web)
+-- so incremental sync removes them even when feed counters exceed the local time window.
+function API.fetchRecentlyRead(cfg, changed_after, limit)
+    limit = tonumber(limit) or 200
+    local path = string.format(
+        "/v1/entries?status=read&order=changed_at&direction=desc&limit=%d",
+        limit
+    )
+    if changed_after and tonumber(changed_after) and tonumber(changed_after) > 0 then
+        path = path .. string.format("&changed_after=%d", math.floor(tonumber(changed_after)))
+    end
+    return request(cfg, "GET", path)
+end
+
 function API.updateEntriesStatus(cfg, entry_ids, status, reason)
     if not entry_ids or #entry_ids == 0 then
         return {}, nil
